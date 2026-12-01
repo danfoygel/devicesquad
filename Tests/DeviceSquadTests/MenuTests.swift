@@ -110,9 +110,22 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(unlocked.record, .init(enabled: false, help: lockFirst))
         XCTAssertEqual(unlocked.screenshot, .init(enabled: true, help: "Take a screenshot of iPad's screen and open it (saved where macOS saves screenshots)"))
         XCTAssertEqual(unlocked.clipboard(.fromDevice), .init(enabled: true, help: "Copy iPad's clipboard to this Mac's clipboard"))
-        XCTAssertEqual(unlocked.clipboard(.toDevice), .init(enabled: true, help: "Paste this Mac's clipboard onto iPad's clipboard"))
-        XCTAssertTrue(unlocked.openLink.enabled)
-        XCTAssertTrue(unlocked.openLink.help.hasPrefix("Open the link on this Mac's clipboard on iPad: "))
+        // Paste and Open URL wait for something on this Mac's clipboard: a link does for both.
+        XCTAssertEqual(unlocked.clipboard(.toDevice), .init(enabled: false, help: "Nothing on this Mac's clipboard can go to iPad: copy text, a link or an image"))
+        XCTAssertEqual(unlocked.openLink, .init(enabled: false, help: "There's no link on this Mac's clipboard: copy one to open it on iPad"))
+        let pasteboard = NSPasteboard(name: .init(suite))
+        pasteboard.clearContents()
+        pasteboard.setString("apple.com/iphone", forType: .string)
+        store.readClipboard()
+        XCTAssertEqual(row(store, pad).clipboard(.toDevice), .init(enabled: true, help: "Paste this Mac's clipboard onto iPad's clipboard"))
+        XCTAssertTrue(row(store, pad).openLink.enabled)
+        XCTAssertTrue(row(store, pad).openLink.help.hasPrefix("Open apple.com/iphone (the link on this Mac's clipboard) on iPad: "))
+        pasteboard.clearContents()
+        pasteboard.setString("hello there", forType: .string)   // text, not a link
+        store.readClipboard()
+        XCTAssertTrue(row(store, pad).clipboard(.toDevice).enabled)
+        XCTAssertFalse(row(store, pad).openLink.enabled)
+        pasteboard.releaseGlobally()
 
         // Away: nothing works.
         for control in [gone.screenshot, gone.record, gone.mirror, gone.clipboard(.fromDevice), gone.openLink] {

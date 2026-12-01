@@ -22,6 +22,7 @@ enum Snapshot {
             NSApp.terminate(nil)
             return
         }
+        store.readClipboard()  // the drawings below aren't opened like the menu, which reads it then
         await save(DevicesMenu().environmentObject(store), to: dir + "/loading.png", settle: 0.05)
         while store.refreshing { try? await Task.sleep(nanoseconds: 100_000_000) }
         await store.refresh(force: true)

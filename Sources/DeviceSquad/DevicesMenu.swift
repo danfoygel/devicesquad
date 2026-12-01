@@ -4,8 +4,10 @@ import SwiftUI
 /// The menubar window: every paired iPhone and iPad at once, then, as the answers come, whether it's on the network
 /// (the dot), whether its screen is locked (a lock), when it was last seen, and for each one that's here a screenshot,
 /// a recording of its mirror, a live mirror of its screen, its clipboard copied to or from this Mac's, or the link on
-/// this Mac's clipboard opened on it. Right-click a device to rename or hide it. Compact (at the bottom) shows the
-/// buttons' icons without their titles. It asks again each time it opens.
+/// this Mac's clipboard opened on it (Paste and Open URL are greyed out until this Mac's clipboard has something for
+/// them).
+/// Right-click a device to rename or hide it. Compact (at the bottom) shows the buttons' icons without their titles. It
+/// asks again each time it opens.
 struct DevicesMenu: View {
     @EnvironmentObject var store: Store
 
@@ -41,8 +43,10 @@ struct DevicesMenu: View {
         }
         // No set width: as wide as the table (or the empty message) needs, so no column takes spare width, and the
         // other messages wrap to that.
-        .task { await store.refresh() }  // the first opening, before the watcher below is in its window
-        .background(MenuOpened { Task { await store.refresh() } })
+        .task { store.readClipboard(); await store.refresh() }  // the first opening, before the watcher below is in its window
+        .background(MenuOpened { store.readClipboard(); Task { await store.refresh() } })
+        // Paste and Open URL follow what's on this Mac's clipboard (a Copy from a device changes it too).
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in store.readClipboard() }
         .background(WindowAnchor())
         .background(ClosesOnOutsideClick())
     }
@@ -225,18 +229,29 @@ struct DeviceRowState {
                     : "Show \(title)'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate")
     }
 
+    /// Paste also needs something on this Mac's clipboard a device can take.
     func clipboard(_ direction: DeviceCtl.Clipboard) -> Control {
         let busy = store.clipping.contains(device.id)
-        return Control(enabled: !busy && here, busy: busy,
-                       help: !here ? away : direction == .fromDevice ? "Copy \(title)'s clipboard to this Mac's clipboard"
-                                                                     : "Paste this Mac's clipboard onto \(title)'s clipboard")
+        if direction == .fromDevice {
+            return Control(enabled: !busy && here, busy: busy,
+                           help: here ? "Copy \(title)'s clipboard to this Mac's clipboard" : away)
+        }
+        return Control(enabled: !busy && here && store.canPaste, busy: busy,
+                       help: !here ? away
+                           : store.canPaste ? "Paste this Mac's clipboard onto \(title)'s clipboard"
+                           : "Nothing on this Mac's clipboard can go to \(title): copy text, a link or an image")
     }
 
+    /// Open URL also needs a link on this Mac's clipboard.
     var openLink: Control {
         let busy = store.opening.contains(device.id)
-        return Control(enabled: !busy && here, busy: busy,
-                       help: here ? "Open the link on this Mac's clipboard on \(title): a web page in Safari, or an app's own link in that app (if it's locked, it asks for the passcode first)"
-                                  : away)
+        guard here else { return Control(enabled: false, busy: busy, help: away) }
+        guard let link = store.clipboardLink else {
+            return Control(enabled: false, busy: busy,
+                           help: "There's no link on this Mac's clipboard: copy one to open it on \(title)")
+        }
+        return Control(enabled: !busy, busy: busy,
+                       help: "Open \(Store.shortLink(link)) (the link on this Mac's clipboard) on \(title): a web page in Safari, or an app's own link in that app (if it's locked, it asks for the passcode first)")
     }
 }
 
@@ -399,7 +414,8 @@ private struct ScreenshotButton: View {
     }
 }
 
-/// Copy (the device's clipboard to this Mac's) or Paste (this Mac's clipboard to the device's).
+/// Copy (the device's clipboard to this Mac's) or Paste (this Mac's clipboard to the device's). Paste is greyed out
+/// while this Mac's clipboard has nothing a device can take.
 private struct ClipboardButton: View {
     @EnvironmentObject var store: Store
     let device: Device
@@ -418,7 +434,8 @@ private struct ClipboardButton: View {
     }
 }
 
-/// Open URL: the link on this Mac's clipboard, opened on the device (after it's unlocked, if it's locked).
+/// Open URL: the link on this Mac's clipboard, opened on the device (after it's unlocked, if it's locked). Greyed
+/// out while there's no link there.
 private struct OpenLinkButton: View {
     @EnvironmentObject var store: Store
     let device: Device

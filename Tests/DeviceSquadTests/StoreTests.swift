@@ -213,8 +213,18 @@ final class StoreTests: XCTestCase {
         let fake = devicectl()
         let store = makeStore()
         await store.clipboard(phone, .toDevice)
-        XCTAssertEqual(store.outcome?.error, "This Mac's clipboard is empty: copy something first")
+        XCTAssertEqual(store.outcome?.error, "Nothing on this Mac's clipboard can go to Blue Phone: copy text, a link or an image first")
         XCTAssertTrue(fake.calls.isEmpty)   // devicectl isn't asked
+    }
+
+    /// Files copied in Finder are references to files on this Mac: they don't go.
+    func testPasteRefusesFilesCopiedInFinder() async {
+        pasteboard.writeObjects([URL(fileURLWithPath: "/etc/hosts") as NSURL])
+        let fake = devicectl()
+        let store = makeStore()
+        await store.clipboard(phone, .toDevice)
+        XCTAssertEqual(store.outcome?.error, "Nothing on this Mac's clipboard can go to Blue Phone: copy text, a link or an image first")
+        XCTAssertTrue(fake.calls.isEmpty)
     }
 
     func testPasteNothingWent() async {

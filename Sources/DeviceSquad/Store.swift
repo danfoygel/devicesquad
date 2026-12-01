@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 /// Everything the menu shows, filled in as it comes: the devices as last listed (saved, so the menu shows them the
 /// moment it opens), then devicectl's list now (a fraction of a second), then whether each one that's here is locked
@@ -34,6 +35,11 @@ final class Store: ObservableObject {
     @Published private(set) var opening: Set<String> = []
     /// The devices whose clipboard is being copied or pasted, by id.
     @Published private(set) var clipping: Set<String> = []
+    /// Whether anything on this Mac's clipboard would go to a device (Paste), and the link on it (Open URL): read when
+    /// the menu opens and whenever the clipboard changes while it's open.
+    @Published private(set) var canPaste = false
+    @Published private(set) var clipboardLink: URL?
+    private var clipboardChange = -1
     /// The last screenshot's, recording's, mirror's or clipboard's outcome.
     @Published private(set) var outcome: Outcome?
 
@@ -184,6 +190,8 @@ final class Store: ObservableObject {
         ]
         nicknames = ["1": "QA iPhone"]
         locked = ["1": true, "2": true, "4": false]
+        canPaste = true
+        clipboardLink = URL(string: "https://www.apple.com/iphone/")
         listed = true
         refreshed = now
         if let recordingSince {
@@ -222,8 +230,9 @@ final class Store: ObservableObject {
     func clipboard(_ device: Device, _ direction: DeviceCtl.Clipboard) async {
         guard !clipping.contains(device.id) else { return }
         let name = title(device)
-        if direction == .toDevice && (pasteboard.pasteboardItems ?? []).isEmpty {
-            outcome = Outcome(error: "This Mac's clipboard is empty: copy something first")
+        readClipboard()
+        if direction == .toDevice && !canPaste {
+            outcome = Outcome(error: "Nothing on this Mac's clipboard can go to \(name): copy text, a link or an image first")
             return
         }
         clipping.insert(device.id)
@@ -246,7 +255,8 @@ final class Store: ObservableObject {
     func openLink(_ device: Device) async {
         guard !opening.contains(device.id) else { return }
         let name = title(device)
-        guard let url = Self.link(from: pasteboard.string(forType: .URL) ?? pasteboard.string(forType: .string)) else {
+        readClipboard()
+        guard let url = clipboardLink else {
             outcome = Outcome(error: "There's no link on this Mac's clipboard: copy one first")
             return
         }
@@ -261,6 +271,34 @@ final class Store: ObservableObject {
         }
         if wasLocked { locked[device.id] = false }  // it had to be unlocked to open
         outcome = Outcome(note: "Opened \(Self.shortLink(url)) on \(name)", symbol: "link")
+    }
+
+    /// Reads this Mac's clipboard into canPaste and clipboardLink, when it has changed since the last read (cheap
+    /// enough to ask every second). The demo keeps what it set.
+    func readClipboard() {
+        guard !demo, pasteboard.changeCount != clipboardChange else { return }
+        clipboardChange = pasteboard.changeCount
+        let items = (pasteboard.pasteboardItems ?? []).map { $0.types.map(\.rawValue) }
+        canPaste = Self.pasteable(items)
+        clipboardLink = Self.link(items, url: pasteboard.string(forType: .URL), text: pasteboard.string(forType: .string))
+    }
+
+    /// Whether a clipboard holding these items (each one's types, as UTIs) has something a device can take: text
+    /// (plain, rich, HTML), a link, an image or a PDF. Not files copied in Finder: those are references to files on
+    /// this Mac (with only their names and icons as text and images), which mean nothing on the device.
+    nonisolated static func pasteable(_ items: [[String]]) -> Bool {
+        items.contains { types in
+            let kinds = types.compactMap { UTType($0) }
+            guard !kinds.contains(where: { $0.conforms(to: .fileURL) }) else { return false }
+            return kinds.contains { kind in [UTType.text, .url, .image, .pdf].contains { kind.conforms(to: $0) } }
+        }
+    }
+
+    /// The link on a clipboard holding these items, from its URL or else its text: nil when it holds files copied in
+    /// Finder, whose text is their names ("notes.txt" isn't a web address), or when its text isn't a link.
+    nonisolated static func link(_ items: [[String]], url: String?, text: String?) -> URL? {
+        guard !items.isEmpty, !items.contains(where: { $0.contains(UTType.fileURL.identifier) }) else { return nil }
+        return link(from: url) ?? link(from: text)
     }
 
     /// The link in some copied text: a URL with a scheme ("https://…", "myapp://…"), or a bare web address
