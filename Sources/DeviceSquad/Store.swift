@@ -22,6 +22,8 @@ final class Store: ObservableObject {
     @Published private(set) var nicknames: [String: String] = [:]
     @Published private(set) var hidden: Set<String> = []
     @Published var showHidden = false
+    /// The buttons show only their icons, not their titles: the owner's choice, kept.
+    @Published var compact = false { didSet { defaults.set(compact, forKey: "compact") } }
     @Published private(set) var shooting: Set<String> = []
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
@@ -59,6 +61,7 @@ final class Store: ObservableObject {
         lastHere = load([String: Date].self, "lastHere") ?? [:]
         nicknames = load([String: String].self, "nicknames") ?? [:]
         hidden = Set(load([String].self, "hidden") ?? [])
+        compact = defaults.bool(forKey: "compact")
         Self.current = self
     }
 
