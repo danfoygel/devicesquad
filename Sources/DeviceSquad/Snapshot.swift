@@ -12,7 +12,16 @@ enum Snapshot {
         return args[i + 1]
     }
 
+    /// `--snapshot <dir> --demo`: made-up devices instead of the real ones, for the README's screenshots.
+    static var demo: Bool { CommandLine.arguments.contains("--demo") }
+
     static func run(store: Store, to dir: String) async {
+        if demo {
+            await runDemo(to: dir)
+            Store.current = store  // the demo's stores took its place; quitting checks it for a recording going
+            NSApp.terminate(nil)
+            return
+        }
         await save(DevicesMenu().environmentObject(store), to: dir + "/loading.png", settle: 0.05)
         while store.refreshing { try? await Task.sleep(nanoseconds: 100_000_000) }
         await store.refresh(force: true)
@@ -22,6 +31,21 @@ enum Snapshot {
         }
         await captureLiveMenu(to: dir + "/menu-live.png")
         NSApp.terminate(nil)
+    }
+
+    /// demo.png and demo-dark.png (the devices), demo-recording.png (one being recorded, a screenshot just saved),
+    /// from a store of made-up devices kept apart from the app's own state.
+    private static func runDemo(to dir: String) async {
+        let suite = "local.devicesquad.demo"
+        UserDefaults().removePersistentDomain(forName: suite)
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let plain = Store(defaults: UserDefaults(suiteName: suite)!)
+        plain.showDemo()
+        await save(DevicesMenu().environmentObject(plain), to: dir + "/demo.png")
+        await save(DevicesMenu().environmentObject(plain), to: dir + "/demo-dark.png", dark: true)
+        let recording = Store(defaults: UserDefaults(suiteName: suite)!)
+        recording.showDemo(recordingSince: Date().addingTimeInterval(-42))
+        await save(DevicesMenu().environmentObject(recording), to: dir + "/demo-recording.png")
     }
 
     private static func captureLiveMenu(to path: String) async {
