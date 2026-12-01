@@ -10,7 +10,7 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.png">
-    <img src="docs/demo.png" width="600" alt="The DeviceSquad menu: five devices, each with when it was last seen and Mirror, Record and Screenshot buttons">
+    <img src="docs/demo.png" width="740" alt="The DeviceSquad menu: five devices, each with when it was last seen and Mirror, Record, Screenshot, Copy and Paste buttons">
   </picture>
 </p>
 
@@ -25,6 +25,9 @@ them without touching the device, AirDropping files or opening Xcode's windows y
   next to your other screenshots (`Beta iPhone 2026-12-01 at 14.17.41.png`). No AirDrop, no Photos sync.
 - **Screen recordings of real devices.** Click **Record**, use the app on the phone, click **Stop**: you get an
   `.mp4` on your Mac. Good for bug reports, demos and App Store previews. (Xcode can only record Simulators.)
+- **Move the clipboard both ways.** **Copy** puts the device's clipboard on your Mac's; **Paste** puts your Mac's
+  clipboard on the device's. Text, links and images all go across in about half a second, and a line under the list
+  says what went. It works with any paired device, whatever Apple ID it's signed in to: no Universal Clipboard needed.
 - **A live mirror.** Click **Mirror** to see the device's screen on your Mac, with Home, Screenshot and Rotate
   buttons. Handy for demos, pairing or a screen share. Lock the device first: Xcode's Device Hub only shows a
   device's screen while it's locked.
@@ -34,7 +37,7 @@ them without touching the device, AirDropping files or opening Xcode's windows y
   the phone, no cables required.
 
 <p align="center">
-  <img src="docs/demo-recording.png" width="600" alt="Recording the QA iPhone's screen (Stop 0:43), with a line saying a screenshot of the Beta iPhone was just saved">
+  <img src="docs/demo-recording.png" width="740" alt="Recording the QA iPhone's screen (Stop 0:43), with a line saying a screenshot of the Beta iPhone was just saved">
 </p>
 
 ## Install
@@ -97,5 +100,6 @@ Everything comes from `xcrun devicectl`, the same source as Xcode's Device Hub.
 | The devices | `xcrun devicectl list devices --json-output <file>`: physical iPhones and iPads; on the network when the tunnel is `connected` or `disconnected` (not `unavailable`), on a cable when the transport is `wired` |
 | Locked | `xcrun devicectl device info lockState --device <udid>`: `passcodeRequired`, asked twice if the first fails while the tunnel comes up |
 | Screenshot | `xcrun devicectl device capture screenshot --device <udid> --destination <path>` |
+| Copy, Paste | `xcrun devicectl device pasteboard transfer from` (Copy) or `to` (Paste) `--device <udid> --data-policy all-resolved`: all-resolved sends the data itself rather than promises of it, so devicectl exits at once instead of staying to hand it over later |
 | Mirror | opens `devices://device/open?id=<CoreDevice identifier>` (devicectl's `screenViewingURL`), which Device Hub handles |
 | Record | a real iPhone's screen can't be recorded directly (`devicectl`'s screen-record and Device Hub's Record Screen are for Simulators only), so it opens the mirror, finds its window (titled with the device's name when the window server says so, else the Device Hub window that opened, else the one the mirror URL brought to the front) and records it with ScreenCaptureKit's `SCRecordingOutput` |

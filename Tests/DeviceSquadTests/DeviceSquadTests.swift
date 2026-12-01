@@ -74,6 +74,24 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertEqual(Store.mirrorURL(for: try devices()[0])?.absoluteString, "devices://device/open?id=AAAA-1")
     }
 
+    /// `devicectl device pasteboard transfer from --json-output` (from Big Green Phone), and what Copy and Paste say.
+    func testClipboardTransfers() throws {
+        let transfer = """
+        {"info": {"outcome": "success"}, "result": {"destination": "host", "itemCount": 1, "source": "device",
+         "sourceInfo": {"changeCount": 21, "pasteboardName": "general"}, "types": ["public.png"]}}
+        """
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(transfer.utf8)) as? [String: Any])
+        XCTAssertEqual(DeviceCtl.parseClip(json), Clip(items: 1, types: ["public.png"]))
+        XCTAssertEqual(DeviceCtl.parseClip([:]), Clip(items: 0, types: []))
+
+        XCTAssertEqual(Clip(items: 1, types: ["public.png"]).what, "an image")
+        XCTAssertEqual(Clip(items: 1, types: ["public.utf8-plain-text", "public.rtf"]).what, "text")
+        XCTAssertEqual(Clip(items: 1, types: ["public.url", "public.utf8-plain-text"]).what, "a link")
+        XCTAssertEqual(Clip(items: 1, types: ["com.adobe.pdf"]).what, "1 item")
+        XCTAssertEqual(Clip(items: 3, types: ["public.png"]).what, "3 items")
+        XCTAssertEqual(Clip(items: 0, types: []).what, "nothing")
+    }
+
     @MainActor
     func testNicknamesHidingAndLastSeenAreKept() throws {
         let suite = "devicesquad-test-\(UUID().uuidString)"
