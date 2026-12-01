@@ -140,7 +140,9 @@ struct DevicesMenu: View {
             Button("Quit") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
         }
-        .font(.callout)
+        // The same size as the table's column header.
+        .font(.caption)
+        .controlSize(.small)
         .padding(.horizontal, 14).padding(.vertical, 8)
     }
 }
