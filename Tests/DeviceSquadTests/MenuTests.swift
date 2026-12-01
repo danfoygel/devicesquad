@@ -306,3 +306,40 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(try draw(store, dark: true), try draw(store))
     }
 }
+
+/// Where the menubar window goes as its size changes: under its icon, as MenuBarExtra places it when it opens.
+final class WindowAnchorTests: XCTestCase {
+    /// A 1512 × 982 screen, its menubar 34 high and the Dock 58, the icon 30 wide.
+    private let visible = CGRect(x: 0, y: 58, width: 1512, height: 890)
+    private let top: CGFloat = 947
+
+    private func origin(width: CGFloat, height: CGFloat = 201, iconX: CGFloat = 968) -> CGPoint {
+        WindowAnchor.origin(size: CGSize(width: width, height: height), top: top,
+                            icon: CGRect(x: iconX, y: 951.5, width: 30, height: 29), visible: visible)
+    }
+
+    func testLeftEdgeAtTheIconWhenItFits() {
+        XCTAssertEqual(origin(width: 487), CGPoint(x: 968, y: 746))
+    }
+
+    func testRightEdgeAtTheIconWhenTheLeftWouldRunOffTheScreen() {
+        XCTAssertEqual(origin(width: 793), CGPoint(x: 205, y: 746))
+    }
+
+    /// Wide (right edge at the icon), then Compact: back to the left edge at the icon, not left where it was.
+    func testNarrowingMovesItBackUnderTheIcon() {
+        XCTAssertEqual(origin(width: 793).x + 793, 998)
+        XCTAssertEqual(origin(width: 487).x, 968)
+    }
+
+    func testTopStaysAsTheHeightChanges() {
+        XCTAssertEqual(origin(width: 487, height: 224).y + 224, top)
+    }
+
+    /// An icon near the screen's left: a window that fits goes from the icon; one too wide either way stays on the screen.
+    func testStaysOnTheScreen() {
+        XCTAssertEqual(origin(width: 1400, iconX: 40).x, 40)
+        XCTAssertEqual(origin(width: 1500, iconX: 40).x, 0)
+        XCTAssertEqual(origin(width: 1600, iconX: 40).x, 0)
+    }
+}
