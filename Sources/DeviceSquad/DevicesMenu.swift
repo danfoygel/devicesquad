@@ -109,6 +109,9 @@ private struct DeviceRow: View {
 
     private var isHidden: Bool { store.hidden.contains(device.id) }
     private var here: Bool { store.listed && device.here }
+    /// Known to be unlocked: Device Hub mirrors a device only while its screen is locked, so Mirror and Record wait.
+    /// Not when the lock state is unknown (still asking, or it didn't answer): that blocks nothing.
+    private var unlocked: Bool { store.locked[device.id] == false }
 
     var body: some View {
         GridRow(alignment: .firstTextBaseline) {
@@ -141,10 +144,11 @@ private struct DeviceRow: View {
                 } label: {
                     Label("Mirror", systemImage: "rectangle.on.rectangle")
                 }
-                .disabled(!here)
-                .help(here ? "Show \(store.title(device))'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate"
-                           : "\(store.title(device)) isn't on the network")
-                RecordButton(device: device, here: here)
+                .disabled(!here || unlocked)
+                .help(!here ? "\(store.title(device)) isn't on the network"
+                      : unlocked ? "Lock \(store.title(device)) first: Device Hub shows its screen only while it's locked"
+                      : "Show \(store.title(device))'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate")
+                RecordButton(device: device, here: here, unlocked: unlocked)
                 ScreenshotButton(device: device, here: here)
             }
             .controlSize(.small)
@@ -209,6 +213,7 @@ private struct RecordButton: View {
     @EnvironmentObject var store: Store
     let device: Device
     let here: Bool
+    let unlocked: Bool
 
     var body: some View {
         let state = store.recording[device.id]
@@ -237,7 +242,7 @@ private struct RecordButton: View {
                 }
             }
         }
-        .disabled(state == .starting || state == .saving || (state == nil && !here))
+        .disabled(state == .starting || state == .saving || (state == nil && (!here || unlocked)))
         .help(help(state))
     }
 
@@ -245,6 +250,7 @@ private struct RecordButton: View {
         switch state {
         case .recording?: return "Stop and save the recording where macOS saves screenshots, then open it"
         case nil where !here: return "\(store.title(device)) isn't on the network"
+        case nil where unlocked: return "Lock \(store.title(device)) first: Device Hub shows its screen only while it's locked"
         default: return "Record \(store.title(device))'s screen: its mirror in Xcode's Device Hub, until you stop it (DeviceSquad needs the Screen Recording permission)"
         }
     }

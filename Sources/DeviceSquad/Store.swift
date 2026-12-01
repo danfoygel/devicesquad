@@ -137,7 +137,7 @@ final class Store: ObservableObject {
             device("5", "Old iPad", "iPad Air (5th generation)", hoursAgo: 24 * 6),
         ]
         nicknames = ["1": "QA iPhone"]
-        locked = ["2": true, "4": false, "1": false]
+        locked = ["1": true, "2": true, "4": false]
         listed = true
         refreshed = now
         if let recordingSince {

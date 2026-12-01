@@ -19,13 +19,15 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 - **See every device at once.** A green dot means it's on your Wi-Fi or plugged in and ready to use. Grey means it's
   away, with when it was last seen ("3h ago", "Nov 25"), so you know where to look for it.
 - **Know before you reach for it.** A lock by the name means the screen is locked, so you'll need to unlock it before
-  you can test anything.
+  you can test anything. (Mirror and Record are the other way round: they need it locked, and are greyed out while
+  it's unlocked.)
 - **Screenshots in one click.** Click **Screenshot** and the picture is on your Mac right away, opened and saved
   next to your other screenshots (`Beta iPhone 2026-12-01 at 14.17.41.png`). No AirDrop, no Photos sync.
 - **Screen recordings of real devices.** Click **Record**, use the app on the phone, click **Stop**: you get an
   `.mp4` on your Mac. Good for bug reports, demos and App Store previews. (Xcode can only record Simulators.)
 - **A live mirror.** Click **Mirror** to see the device's screen on your Mac, with Home, Screenshot and Rotate
-  buttons. Handy for demos, pairing or a screen share.
+  buttons. Handy for demos, pairing or a screen share. Lock the device first: Xcode's Device Hub only shows a
+  device's screen while it's locked.
 - **Names that make sense.** Right-click a device to rename it ("QA iPhone" instead of "iPhone"), or hide one you
   don't use.
 - **Nothing to set up.** Any iPhone or iPad you've paired with Xcode is already in the list. No accounts, no app on
