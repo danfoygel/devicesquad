@@ -136,6 +136,7 @@ private struct DeviceRow: View {
                 }
             }
             .opacity(isHidden ? 0.5 : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)  // the device column takes the spare width, so Last seen sits by the buttons
             Text(store.seen(device, now: now).map { Format.seen($0, here: here, now: now) } ?? "Never")
                 .help(store.seen(device, now: now).map { Format.day.string(from: $0) } ?? "")
             HStack(spacing: 6) {
@@ -153,7 +154,6 @@ private struct DeviceRow: View {
             }
             .controlSize(.small)
             .labelStyle(.titleAndIcon)
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .font(.callout)
         .contextMenu {
