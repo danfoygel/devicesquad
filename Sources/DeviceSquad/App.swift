@@ -217,3 +217,60 @@ struct WindowAnchor: NSViewRepresentable {
         deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     }
 }
+
+/// Closes the menubar window when a click lands outside the app: on the desktop, another app's window, or another app's
+/// menubar item. MenuBarExtra's `.window` style closes only when its window stops being key, and the window isn't
+/// always key (the app wasn't active when it opened, or a context menu or Device Hub took the focus), so then it stays
+/// open over everything until its icon is clicked again. A global monitor sees only clicks bound for other apps, so
+/// clicks in the window, on its icon, or in its context menus are left alone.
+struct ClosesOnOutsideClick: NSViewRepresentable {
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+    func updateNSView(_ nsView: Watcher, context: Context) {}
+
+    final class Watcher: NSView {
+        private var monitor: Any?
+        private var observer: NSObjectProtocol?
+        /// Counts the window's openings, so a close meant for one opening never closes the next.
+        private var opening = 0
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            monitor.map(NSEvent.removeMonitor)
+            observer.map(NotificationCenter.default.removeObserver)
+            monitor = nil
+            observer = nil
+            guard let window else { return }
+            observer = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                                              object: window, queue: .main) { [weak self] _ in
+                if window.occlusionState.contains(.visible) { self?.opening += 1 }
+            }
+            monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
+                [weak self] _ in
+                guard let self, window.isVisible else { return }
+                // A moment later: when the click also took the focus from the window, MenuBarExtra closes it itself,
+                // fading it out, and clicking the icon then would open it again. Only a window still open is closed.
+                let opening = self.opening
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    guard let self, self.opening == opening else { return }
+                    self.close()
+                }
+            }
+        }
+
+        private func close() {
+            guard let window, window.isVisible, window.occlusionState.contains(.visible) else { return }
+            // Through the icon, as a click on it would, so MenuBarExtra knows the window is closed and the next click
+            // on the icon opens it rather than closing it a second time.
+            if let button = statusItemButton() {
+                button.performClick(nil)
+            } else {
+                window.orderOut(nil)
+            }
+        }
+
+        deinit {
+            monitor.map(NSEvent.removeMonitor)
+            observer.map(NotificationCenter.default.removeObserver)
+        }
+    }
+}
