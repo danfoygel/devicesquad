@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The menubar window: every paired iPhone and iPad at once, then, as the answers come, whether it's on the network
 /// (the dot), whether its screen is locked (a lock), when it was last seen, and for each one that's here a live mirror
-/// of its screen, a recording of that mirror, or a screenshot. Right-click a device to rename or hide it. It asks again each time it opens.
+/// of its screen, a recording of that mirror, a screenshot, or its clipboard copied to or from this Mac's. Right-click a
+/// device to rename or hide it. It asks again each time it opens.
 struct DevicesMenu: View {
     @EnvironmentObject var store: Store
 
@@ -32,7 +33,7 @@ struct DevicesMenu: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
             }
             if let outcome = store.outcome {
-                OutcomeLine(path: outcome.path, error: outcome.error)
+                OutcomeLine(outcome: outcome)
                     .padding(.horizontal, 14).padding(.bottom, 10)
                     .wrapsToMenuWidth()
             }
@@ -165,9 +166,12 @@ private struct DeviceRow: View {
                       : "Show \(store.title(device))'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate")
                 RecordButton(device: device, here: here, unlocked: unlocked)
                 ScreenshotButton(device: device, here: here)
+                ClipboardButton(device: device, here: here, direction: .fromDevice)
+                ClipboardButton(device: device, here: here, direction: .toDevice)
             }
             .controlSize(.small)
             .labelStyle(.titleAndIcon)
+            .fixedSize()  // the buttons keep their full titles; the device column gives way
         }
         .font(.callout)
         .contextMenu {
@@ -301,17 +305,50 @@ private struct ScreenshotButton: View {
     }
 }
 
-/// Where the last screenshot went, or why the last screenshot or mirror didn't work.
-private struct OutcomeLine: View {
-    let path: String?
-    let error: String?
+/// Copy (the device's clipboard to this Mac's) or Paste (this Mac's clipboard to the device's).
+private struct ClipboardButton: View {
+    @EnvironmentObject var store: Store
+    let device: Device
+    let here: Bool
+    let direction: DeviceCtl.Clipboard
 
     var body: some View {
+        let busy = store.clipping.contains(device.id)
+        let copy = direction == .fromDevice
+        Button {
+            Task { await store.clipboard(device, direction) }
+        } label: {
+            HStack(spacing: 4) {
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: copy ? "doc.on.doc" : "doc.on.clipboard")
+                }
+                Text(copy ? "Copy" : "Paste")
+            }
+        }
+        .disabled(busy || !here)
+        .help(!here ? "\(store.title(device)) isn't on the network"
+              : copy ? "Copy \(store.title(device))'s clipboard to this Mac's clipboard"
+                     : "Paste this Mac's clipboard onto \(store.title(device))'s clipboard")
+    }
+}
+
+/// Where the last screenshot or recording went, what the last Copy or Paste moved, or why the last of them (or a
+/// mirror) didn't work.
+private struct OutcomeLine: View {
+    let outcome: Store.Outcome
+
+    var body: some View {
+        let (path, error) = (outcome.path, outcome.error)
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: error == nil ? "camera" : "exclamationmark.triangle")
+            Image(systemName: error != nil ? "exclamationmark.triangle" : path != nil ? "camera" : "doc.on.clipboard")
                 .font(.caption)
                 .foregroundStyle(error == nil ? Color.secondary : Color.orange)
-            if let path {
+            if let note = outcome.note {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            } else if let path {
                 Text("Saved \(URL(fileURLWithPath: path).lastPathComponent)").font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
