@@ -21,8 +21,9 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 - **Know before you reach for it.** A lock by the name means the screen is locked, so you'll need to unlock it before
   you can test anything. (Mirror and Record are the other way round: they need it locked, and are greyed out while
   it's unlocked.)
-- **Screenshots in one click.** Click **Screenshot** and the picture is on your Mac right away, opened and saved
-  next to your other screenshots (`Beta iPhone 2026-12-01 at 14.17.41.png`). No AirDrop, no Photos sync.
+- **Screenshots in one click.** Click **Screenshot** and the picture is saved on your Mac right away,
+  next to your other screenshots (`Beta iPhone 2026-12-01 at 14.17.41.png`). No AirDrop, no Photos sync. Tick
+  **Show files** at the bottom of the menu to have each screenshot and recording open once it's saved.
 - **Screen recordings of real devices.** Click **Record**, use the app on the phone, click **Stop**: you get an
   `.mp4` on your Mac. Good for bug reports, demos and App Store previews. (Xcode can only record Simulators.)
 - **Move the clipboard both ways.** **Copy** puts the device's clipboard on your Mac's; **Paste** puts your Mac's
