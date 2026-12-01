@@ -190,12 +190,22 @@ struct MenuOpened: NSViewRepresentable {
     }
 }
 
-/// Keeps the menubar window hanging from the menubar while its content changes height. MenuBarExtra's `.window`
-/// style resizes the window the AppKit way, bottom edge fixed, so its top would drift; this puts the top back where it
-/// was when the window opened after every resize.
+/// Keeps the menubar window hanging from its icon while its content changes size. MenuBarExtra's `.window` style
+/// resizes the window the AppKit way, bottom-left corner fixed, so its top would drift down from the menubar and, as
+/// it narrows, its right edge would drift away from the icon (as when Compact drops the buttons' titles). After every
+/// resize this puts the top back where it was when the window opened, and the window back under its icon.
 struct WindowAnchor: NSViewRepresentable {
     func makeNSView(context: Context) -> AnchorView { AnchorView() }
     func updateNSView(_ nsView: AnchorView, context: Context) {}
+
+    /// Where the window of `size` goes, its top at `top`: as MenuBarExtra places it when it opens, its left edge at the
+    /// icon's, or, when that would run off the screen's right, its right edge at the icon's; on the screen either way.
+    static func origin(size: CGSize, top: CGFloat, icon: CGRect, visible: CGRect) -> CGPoint {
+        var x = icon.minX
+        if x + size.width > visible.maxX { x = icon.maxX - size.width }
+        x = max(visible.minX, min(x, visible.maxX - size.width))
+        return CGPoint(x: x, y: top - size.height)
+    }
 
     final class AnchorView: NSView {
         private var top: CGFloat?
@@ -218,9 +228,22 @@ struct WindowAnchor: NSViewRepresentable {
             })
             observers.append(center.addObserver(forName: NSWindow.didResizeNotification, object: window,
                                                 queue: .main) { [weak self] _ in
-                guard let self, window.isVisible, let top = self.top, abs(window.frame.maxY - top) > 0.5 else { return }
-                window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
+                MainActor.assumeIsolated { self?.reanchor(window) }
             })
+        }
+
+        /// Puts the window's top back where it was when it opened, and the window back under its icon.
+        @MainActor private func reanchor(_ window: NSWindow) {
+            guard window.isVisible, let top else { return }
+            let frame = window.frame
+            var origin = NSPoint(x: frame.minX, y: top - frame.height)
+            if let icon = statusItemButton(), let bar = icon.window,
+               let visible = (bar.screen ?? window.screen)?.visibleFrame {
+                let iconFrame = bar.convertToScreen(icon.convert(icon.bounds, to: nil))
+                origin = WindowAnchor.origin(size: frame.size, top: top, icon: iconFrame, visible: visible)
+            }
+            guard abs(origin.x - frame.minX) > 0.5 || abs(origin.y - frame.minY) > 0.5 else { return }
+            window.setFrameOrigin(origin)
         }
 
         deinit { observers.forEach(NotificationCenter.default.removeObserver) }
