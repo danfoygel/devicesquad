@@ -10,17 +10,15 @@ struct DevicesMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
-            if let problem = store.problem {
-                Text(problem)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .wrapsToMenuWidth()
-            }
             if store.shown.isEmpty {
+                // With no table, the title has a row of its own; otherwise it's the table's header row.
+                header
+                Divider()
+                if store.problem != nil {
+                    problemText
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .wrapsToMenuWidth()
+                }
                 Text(emptyText)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -57,6 +55,23 @@ struct DevicesMenu: View {
         HStack {
             Text("Devices").font(.headline)
             Spacer()
+            refreshControls
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    @ViewBuilder private var problemText: some View {
+        if let problem = store.problem {
+            Text(problem)
+                .font(.callout)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// When the devices were last asked, and a button to ask them again.
+    private var refreshControls: some View {
+        HStack {
             if store.refreshing {
                 ProgressView().controlSize(.small)
             } else if store.refreshed != nil {
@@ -71,19 +86,27 @@ struct DevicesMenu: View {
             .disabled(store.refreshing)
             .help("Ask the devices again (it asks each time the menu opens)")
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
     }
 
     private var table: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                GridRow {
-                    Text("Device")
-                    Text("Last seen")
-                    Text("")
+                // The title, the column header and the refresh button, all in one row.
+                GridRow(alignment: .firstTextBaseline) {
+                    Group {
+                        Text("Devices")
+                        Text("Last seen")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    refreshControls.frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .font(.caption).foregroundStyle(.secondary)
                 Divider().gridCellUnsizedAxes(.horizontal)
+                if store.problem != nil {
+                    // Across the whole table, wrapping to its width rather than widening it.
+                    problemText
+                        .gridCellColumns(3)
+                        .gridCellUnsizedAxes(.horizontal)
+                }
                 ForEach(store.shown) { device in
                     DeviceRow(device: device, now: context.date)
                 }
