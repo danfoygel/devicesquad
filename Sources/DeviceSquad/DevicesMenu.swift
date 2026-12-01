@@ -18,23 +18,30 @@ struct DevicesMenu: View {
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14).padding(.vertical, 8)
+                    .wrapsToMenuWidth()
             }
             if store.shown.isEmpty {
                 Text(emptyText)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 392, alignment: .leading)  // with no table, this sets the menu's width
                     .padding(14)
             } else {
-                table.padding(.horizontal, 14).padding(.vertical, 10)
+                // At its natural width: the menubar window takes the content's narrowest width, so a table that
+                // could shrink would be squeezed, its names and buttons cut short.
+                table.fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
             }
             if let outcome = store.outcome {
                 OutcomeLine(outcome: outcome)
                     .padding(.horizontal, 14).padding(.bottom, 10)
+                    .wrapsToMenuWidth()
             }
             Divider()
             footer
         }
-        .frame(width: 740)
+        // No set width: as wide as the table (or the empty message) needs, so no column takes spare width, and the
+        // other messages wrap to that.
         .task { await store.refresh() }  // the first opening, before the watcher below is in its window
         .background(MenuOpened { Task { await store.refresh() } })
         .background(WindowAnchor())
@@ -100,6 +107,13 @@ struct DevicesMenu: View {
     }
 }
 
+private extension View {
+    /// Takes whatever width the menu has without asking for any, so a long message wraps instead of widening the menu.
+    func wrapsToMenuWidth() -> some View {
+        frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private struct DeviceRow: View {
     @EnvironmentObject var store: Store
     let device: Device
@@ -131,15 +145,15 @@ private struct DeviceRow: View {
                         } else {
                             Text(store.title(device)).font(.callout.weight(.semibold))
                         }
-                        lock
+                        ZStack { lock }.frame(width: 10)  // always there, even empty: the menu keeps its width as answers come
                     }
                     Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
             }
             .opacity(isHidden ? 0.5 : 1)
-            .frame(maxWidth: .infinity, alignment: .leading)  // the device column takes the spare width, so Last seen sits by the buttons
             Text(store.seen(device, now: now).map { Format.seen($0, here: here, now: now) } ?? "Never")
                 .help(store.seen(device, now: now).map { Format.day.string(from: $0) } ?? "")
+                .frame(minWidth: 60, alignment: .leading)  // "Just now", "12m ago" and "Now" all fit: the width holds
             HStack(spacing: 6) {
                 Button {
                     store.mirror(device)
