@@ -45,6 +45,7 @@ struct DevicesMenu: View {
         .task { await store.refresh() }  // the first opening, before the watcher below is in its window
         .background(MenuOpened { Task { await store.refresh() } })
         .background(WindowAnchor())
+        .background(ClosesOnOutsideClick())
     }
 
     private var emptyText: String {
