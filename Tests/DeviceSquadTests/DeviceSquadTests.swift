@@ -92,6 +92,26 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertEqual(Clip(items: 0, types: []).what, "nothing")
     }
 
+    /// The link Open URL finds on the clipboard, and how the menu line shows it.
+    func testLinksFromTheClipboard() {
+        func link(_ text: String) -> String? { Store.link(from: text)?.absoluteString }
+        XCTAssertEqual(link("https://www.apple.com/iphone/"), "https://www.apple.com/iphone/")
+        XCTAssertEqual(link("  myapp://settings?tab=2\n"), "myapp://settings?tab=2")
+        XCTAssertEqual(link("apple.com/iphone"), "https://apple.com/iphone")
+        XCTAssertEqual(link("mailto:sam@example.com"), "mailto:sam@example.com")
+        XCTAssertNil(link("hello world"))
+        XCTAssertNil(link("hello"))
+        XCTAssertNil(link("file:///Users/sam/notes.txt"))
+        XCTAssertNil(link("v1.2"))
+        XCTAssertNil(link("12:30"))
+        XCTAssertNil(Store.link(from: nil))
+
+        XCTAssertEqual(Store.shortLink(URL(string: "https://www.apple.com/")!), "apple.com")
+        XCTAssertEqual(Store.shortLink(URL(string: "myapp://settings")!), "myapp://settings")
+        XCTAssertEqual(DeviceError(code: 1, output: "ERROR: Unable to determine the default application for the specified URL. (com.apple.dt.CoreDeviceError error 10007 (0x2717))").reason,
+                       "no app on it opens that kind of link")
+    }
+
     @MainActor
     func testNicknamesHidingAndLastSeenAreKept() throws {
         let suite = "devicesquad-test-\(UUID().uuidString)"

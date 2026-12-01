@@ -101,6 +101,15 @@ enum DeviceCtl {
         return Clip(items: result["itemCount"] as? Int ?? 0, types: result["types"] as? [String] ?? [])
     }
 
+    /// Opens a URL on a device, in whatever app handles it (Safari for web links, an app for its own scheme); nil when
+    /// it opened, else why not. A locked device asks for its passcode first and devicectl waits for that, so this
+    /// waits up to a minute.
+    static func open(_ url: URL, udid: String) async -> String? {
+        let (code, out, _) = await run(["device", "process", "openURL", url.absoluteString, "--device", udid,
+                                        "--timeout", "60"], timeout: 90)
+        return code == 0 ? nil : DeviceError(code: code, output: out).reason
+    }
+
     /// devicectl with --json-output: (exit status, its output, the JSON or nil).
     static func run(_ args: [String], timeout: TimeInterval) async -> (Int32, String, [String: Any]?) {
         let path = FileManager.default.temporaryDirectory
@@ -143,6 +152,7 @@ struct DeviceError: Error, Equatable {
             return "devicectl isn't available: install Xcode"
         }
         if has("locked|10003") { return "it's locked: unlock it" }
+        if has("10007|default application") { return "no app on it opens that kind of link" }
         if has("4016|unavailable|not (be )?found|no device|timed out|timeout") {
             return "it's not answering: wake it, same Wi-Fi, or a cable"
         }
