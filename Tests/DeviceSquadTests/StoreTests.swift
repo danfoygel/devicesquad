@@ -34,17 +34,7 @@ final class StoreTests: XCTestCase {
     /// else is answered by `other`.
     @discardableResult
     private func devicectl(other: @escaping FakeDeviceCtl.Answer = { _, _ in (0, "", nil) }) -> FakeDeviceCtl {
-        let locked = phone.udid
-        let fake = FakeDeviceCtl { args, asked in
-            if args.starts(with: ["list", "devices"]) { return (0, "", Fixtures.listingJSON) }
-            if args.starts(with: ["device", "info", "lockState"]) {
-                return FakeDeviceCtl.value(of: "--device", in: args) == locked
-                    ? (0, "", ["result": ["passcodeRequired": true]]) : (1, "ERROR: Operation timed out", nil)
-            }
-            return await other(args, asked)
-        }
-        fake.install()
-        return fake
+        FakeDeviceCtl.fixture(other: other)
     }
 
     // MARK: Refreshing

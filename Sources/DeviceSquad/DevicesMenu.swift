@@ -47,7 +47,10 @@ struct DevicesMenu: View {
         .background(ClosesOnOutsideClick())
     }
 
-    private var emptyText: String {
+    private var emptyText: String { Self.emptyText(store) }
+
+    /// What the menu says when it lists no device.
+    static func emptyText(_ store: Store) -> String {
         if store.refreshing && store.devices.isEmpty { return "Looking for devices…" }
         if !store.devices.isEmpty { return "Every device is hidden." }
         return "No iPhone or iPad is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub)."
@@ -145,6 +148,98 @@ private extension View {
     }
 }
 
+/// A device's row apart from its looks: whether it's here, whether it's locked, and for each button whether it can be
+/// clicked now and what hovering over it says. The menu's rules, where the tests can reach them.
+@MainActor
+struct DeviceRowState {
+    /// A button: whether it can be clicked, whether it's busy (a spinner instead of its icon), and its help.
+    struct Control: Equatable {
+        var enabled: Bool
+        var busy = false
+        var help: String
+    }
+
+    /// What shows by the name: a lock while its screen is locked, a spinner while that's being asked.
+    enum Lock {
+        case locked, asking, none
+    }
+
+    let store: Store
+    let device: Device
+
+    var title: String { store.title(device) }
+    var hidden: Bool { store.hidden.contains(device.id) }
+    var here: Bool { store.listed && device.here }
+    /// Known to be unlocked: Device Hub mirrors a device only while its screen is locked, so Mirror and Record wait.
+    /// Not when the lock state is unknown (still asking, or it didn't answer): that blocks nothing.
+    var unlocked: Bool { store.locked[device.id] == false }
+
+    /// The model, and the device's own name when the owner has given it another.
+    var caption: String {
+        let parts = [device.model, store.nicknames[device.id] != nil ? device.name : nil].compactMap { $0 }
+        return parts.isEmpty ? " " : parts.joined(separator: " · ")
+    }
+
+    /// "Now", "12m ago", "Never": the Last seen column.
+    func seen(now: Date) -> String {
+        store.seen(device, now: now).map { Format.seen($0, here: here, now: now) } ?? "Never"
+    }
+
+    var dotHelp: String {
+        !store.listed ? "Looking…" : device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi"
+            : "Not on the network"
+    }
+
+    var lock: Lock {
+        if store.locked[device.id] == true { return .locked }
+        if store.checkingLocks && (!store.listed || device.here) && store.locked[device.id] == nil { return .asking }
+        return .none
+    }
+
+    private var away: String { "\(title) isn't on the network" }
+    private var lockFirst: String { "Lock \(title) first: Device Hub shows its screen only while it's locked" }
+
+    var screenshot: Control {
+        let busy = store.shooting.contains(device.id)
+        return Control(enabled: !busy && here, busy: busy,
+                       help: here ? "Take a screenshot of \(title)'s screen and open it (saved where macOS saves screenshots)"
+                                  : away)
+    }
+
+    var record: Control {
+        let state = store.recording[device.id]
+        let busy = state == .starting || state == .saving
+        let help: String
+        switch state {
+        case .recording?: help = "Stop and save the recording where macOS saves screenshots, then open it"
+        case nil where !here: help = away
+        case nil where unlocked: help = lockFirst
+        default: help = "Record \(title)'s screen: its mirror in Xcode's Device Hub, until you stop it (DeviceSquad needs the Screen Recording permission)"
+        }
+        return Control(enabled: !busy && (state != nil || (here && !unlocked)), busy: busy, help: help)
+    }
+
+    var mirror: Control {
+        Control(enabled: here && !unlocked,
+                help: !here ? away : unlocked ? lockFirst
+                    : "Show \(title)'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate")
+    }
+
+    func clipboard(_ direction: DeviceCtl.Clipboard) -> Control {
+        let busy = store.clipping.contains(device.id)
+        return Control(enabled: !busy && here, busy: busy,
+                       help: !here ? away : direction == .fromDevice ? "Copy \(title)'s clipboard to this Mac's clipboard"
+                                                                     : "Paste this Mac's clipboard onto \(title)'s clipboard")
+    }
+
+    var openLink: Control {
+        let busy = store.opening.contains(device.id)
+        return Control(enabled: !busy && here, busy: busy,
+                       help: here ? "Open the link on this Mac's clipboard on \(title): a web page in Safari, or an app's own link in that app (if it's locked, it asks for the passcode first)"
+                                  : away)
+    }
+}
+
 private struct DeviceRow: View {
     @EnvironmentObject var store: Store
     let device: Device
@@ -153,16 +248,11 @@ private struct DeviceRow: View {
     @State private var newName = ""
     @FocusState private var nameFocused: Bool
 
-    private var isHidden: Bool { store.hidden.contains(device.id) }
-    private var here: Bool { store.listed && device.here }
-    /// Known to be unlocked: Device Hub mirrors a device only while its screen is locked, so Mirror and Record wait.
-    /// Not when the lock state is unknown (still asking, or it didn't answer): that blocks nothing.
-    private var unlocked: Bool { store.locked[device.id] == false }
-
     var body: some View {
+        let row = DeviceRowState(store: store, device: device)
         GridRow(alignment: .firstTextBaseline) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                dot
+                dot(row)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         if renaming {
@@ -174,32 +264,30 @@ private struct DeviceRow: View {
                                 .onSubmit { store.rename(device, to: newName); renaming = false }
                                 .onExitCommand { renaming = false }
                         } else {
-                            Text(store.title(device)).font(.callout.weight(.semibold))
+                            Text(row.title).font(.callout.weight(.semibold))
                         }
-                        ZStack { lock }.frame(width: 10)  // always there, even empty: the menu keeps its width as answers come
+                        ZStack { lock(row) }.frame(width: 10)  // always there, even empty: the menu keeps its width as answers come
                     }
-                    Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(row.caption).font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
             }
-            .opacity(isHidden ? 0.5 : 1)
-            Text(store.seen(device, now: now).map { Format.seen($0, here: here, now: now) } ?? "Never")
+            .opacity(row.hidden ? 0.5 : 1)
+            Text(row.seen(now: now))
                 .help(store.seen(device, now: now).map { Format.day.string(from: $0) } ?? "")
                 .frame(minWidth: 60, alignment: .leading)  // "Just now", "12m ago" and "Now" all fit: the width holds
             HStack(spacing: 6) {
-                ScreenshotButton(device: device, here: here)
-                RecordButton(device: device, here: here, unlocked: unlocked)
+                ScreenshotButton(device: device)
+                RecordButton(device: device)
                 Button {
                     store.mirror(device)
                 } label: {
                     Face(icon: "rectangle.on.rectangle", title: "Mirror")
                 }
-                .disabled(!here || unlocked)
-                .help(!here ? "\(store.title(device)) isn't on the network"
-                      : unlocked ? "Lock \(store.title(device)) first: Device Hub shows its screen only while it's locked"
-                      : "Show \(store.title(device))'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate")
-                ClipboardButton(device: device, here: here, direction: .fromDevice)
-                ClipboardButton(device: device, here: here, direction: .toDevice)
-                OpenLinkButton(device: device, here: here)
+                .disabled(!row.mirror.enabled)
+                .help(row.mirror.help)
+                ClipboardButton(device: device, direction: .fromDevice)
+                ClipboardButton(device: device, direction: .toDevice)
+                OpenLinkButton(device: device)
             }
             .controlSize(.small)
             .fixedSize()  // the buttons keep their full titles; the device column gives way
@@ -214,19 +302,13 @@ private struct DeviceRow: View {
             if store.nicknames[device.id] != nil {
                 Button("Use “\(device.name)”") { store.rename(device, to: "") }
             }
-            Button(isHidden ? "Show in the list" : "Hide") { store.setHidden(device, !isHidden) }
+            Button(row.hidden ? "Show in the list" : "Hide") { store.setHidden(device, !row.hidden) }
         }
-    }
-
-    /// The model, and the device's own name when the owner has given it another.
-    private var caption: String {
-        let parts = [device.model, store.nicknames[device.id] != nil ? device.name : nil].compactMap { $0 }
-        return parts.isEmpty ? " " : parts.joined(separator: " · ")
     }
 
     /// Green when it's on the network (this Mac's Wi-Fi or a cable), grey when not, a hollow ring until devicectl has
     /// answered.
-    private var dot: some View {
+    private func dot(_ row: DeviceRowState) -> some View {
         Group {
             if store.listed {
                 Circle().fill(device.here ? Color.green : Color.secondary.opacity(0.4))
@@ -236,23 +318,25 @@ private struct DeviceRow: View {
         }
         .frame(width: 7, height: 7)
         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-        .help(!store.listed ? "Looking…" : device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi"
-              : "Not on the network")
+        .help(row.dotHelp)
     }
 
     /// A lock when its screen is locked; a spinner while that's being asked of a device that's here.
-    @ViewBuilder private var lock: some View {
-        if store.locked[device.id] == true {
+    @ViewBuilder private func lock(_ row: DeviceRowState) -> some View {
+        switch row.lock {
+        case .locked:
             Image(systemName: "lock.fill")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .help("Screen locked")
-        } else if store.checkingLocks && (!store.listed || device.here) && store.locked[device.id] == nil {
+        case .asking:
             ProgressView()
                 .controlSize(.mini)
                 .scaleEffect(0.7)
                 .frame(width: 10, height: 10)
                 .help("Asking whether it's locked")
+        case .none:
+            EmptyView()
         }
     }
 }
@@ -261,11 +345,10 @@ private struct DeviceRow: View {
 private struct RecordButton: View {
     @EnvironmentObject var store: Store
     let device: Device
-    let here: Bool
-    let unlocked: Bool
 
     var body: some View {
         let state = store.recording[device.id]
+        let control = DeviceRowState(store: store, device: device).record
         Button {
             Task {
                 if case .recording = state {
@@ -277,7 +360,7 @@ private struct RecordButton: View {
         } label: {
             // As wide as its widest state ("Stop 00:00"), so it lines up with the other rows' Record while it records.
             Face(icon: recording ? "stop.circle.fill" : "record.circle", tint: recording ? .red : nil,
-                 busy: state == .starting || state == .saving, icons: ["record.circle", "stop.circle.fill"],
+                 busy: control.busy, icons: ["record.circle", "stop.circle.fill"],
                  titles: ["Record", "Starting", "Saving", "Stop 00:00"], name: recording ? "Stop" : "Record") {
                 switch state {
                 case .recording(let since)?:
@@ -290,40 +373,29 @@ private struct RecordButton: View {
                 }
             }
         }
-        .disabled(state == .starting || state == .saving || (state == nil && (!here || unlocked)))
-        .help(help(state))
+        .disabled(!control.enabled)
+        .help(control.help)
     }
 
     private var recording: Bool {
         if case .recording = store.recording[device.id] { return true }
         return false
     }
-
-    private func help(_ state: Store.Recording?) -> String {
-        switch state {
-        case .recording?: return "Stop and save the recording where macOS saves screenshots, then open it"
-        case nil where !here: return "\(store.title(device)) isn't on the network"
-        case nil where unlocked: return "Lock \(store.title(device)) first: Device Hub shows its screen only while it's locked"
-        default: return "Record \(store.title(device))'s screen: its mirror in Xcode's Device Hub, until you stop it (DeviceSquad needs the Screen Recording permission)"
-        }
-    }
 }
 
 private struct ScreenshotButton: View {
     @EnvironmentObject var store: Store
     let device: Device
-    let here: Bool
 
     var body: some View {
-        let busy = store.shooting.contains(device.id)
+        let control = DeviceRowState(store: store, device: device).screenshot
         Button {
             Task { await store.screenshot(device) }
         } label: {
-            Face(icon: "camera", busy: busy, title: "Screenshot")
+            Face(icon: "camera", busy: control.busy, title: "Screenshot")
         }
-        .disabled(busy || !here)
-        .help(here ? "Take a screenshot of \(store.title(device))'s screen and open it (saved where macOS saves screenshots)"
-                   : "\(store.title(device)) isn't on the network")
+        .disabled(!control.enabled)
+        .help(control.help)
     }
 }
 
@@ -331,21 +403,18 @@ private struct ScreenshotButton: View {
 private struct ClipboardButton: View {
     @EnvironmentObject var store: Store
     let device: Device
-    let here: Bool
     let direction: DeviceCtl.Clipboard
 
     var body: some View {
-        let busy = store.clipping.contains(device.id)
+        let control = DeviceRowState(store: store, device: device).clipboard(direction)
         let copy = direction == .fromDevice
         Button {
             Task { await store.clipboard(device, direction) }
         } label: {
-            Face(icon: copy ? "doc.on.doc" : "doc.on.clipboard", busy: busy, title: copy ? "Copy" : "Paste")
+            Face(icon: copy ? "doc.on.doc" : "doc.on.clipboard", busy: control.busy, title: copy ? "Copy" : "Paste")
         }
-        .disabled(busy || !here)
-        .help(!here ? "\(store.title(device)) isn't on the network"
-              : copy ? "Copy \(store.title(device))'s clipboard to this Mac's clipboard"
-                     : "Paste this Mac's clipboard onto \(store.title(device))'s clipboard")
+        .disabled(!control.enabled)
+        .help(control.help)
     }
 }
 
@@ -353,18 +422,16 @@ private struct ClipboardButton: View {
 private struct OpenLinkButton: View {
     @EnvironmentObject var store: Store
     let device: Device
-    let here: Bool
 
     var body: some View {
-        let busy = store.opening.contains(device.id)
+        let control = DeviceRowState(store: store, device: device).openLink
         Button {
             Task { await store.openLink(device) }
         } label: {
-            Face(icon: "link", busy: busy, title: "Open URL")
+            Face(icon: "link", busy: control.busy, title: "Open URL")
         }
-        .disabled(busy || !here)
-        .help(here ? "Open the link on this Mac's clipboard on \(store.title(device)): a web page in Safari, or an app's own link in that app (if it's locked, it asks for the passcode first)"
-                   : "\(store.title(device)) isn't on the network")
+        .disabled(!control.enabled)
+        .help(control.help)
     }
 }
 

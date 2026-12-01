@@ -98,3 +98,85 @@ final class Gate: @unchecked Sendable {
         waiters.forEach { $0.resume() }
     }
 }
+
+extension FakeDeviceCtl {
+    /// devicectl as the fixture's devices would answer it: the listing, each udid's lock state from `locks` (the
+    /// others time out), and anything else from `other`. Lock answers wait for `lockGate`, if given.
+    @discardableResult
+    static func fixture(locks: [String: Bool] = ["00008150-A": true], lockGate: Gate? = nil,
+                        other: @escaping Answer = { _, _ in (0, "", nil) }) -> FakeDeviceCtl {
+        let fake = FakeDeviceCtl { args, asked in
+            if args.starts(with: ["list", "devices"]) { return (0, "", Fixtures.listingJSON) }
+            if args.starts(with: ["device", "info", "lockState"]) {
+                await lockGate?.wait()
+                guard let locked = value(of: "--device", in: args).flatMap({ locks[$0] }) else {
+                    return (1, "ERROR: Operation timed out", nil)
+                }
+                return (0, "", ["result": ["passcodeRequired": locked]])
+            }
+            return await other(args, asked)
+        }
+        fake.install()
+        return fake
+    }
+}
+
+/// Stands in for macOS and Device Hub: keeps what was opened, and records the mirror with FakeRecorder.
+final class FakeServices: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _opened: [URL] = []
+    private var _recorded: [(name: String, before: [CGWindowID])] = []
+    /// Whether Device Hub is installed.
+    var hubInstalled = true
+    /// Device Hub's windows before the mirror opens.
+    var windows: [CGWindowID] = [7, 8]
+    /// Why starting a recording fails, if it should.
+    var startError: Error?
+    /// Starting a recording waits for this, if given.
+    var startGate: Gate?
+    /// The recorders started, newest last.
+    private(set) var recorders: [FakeRecorder] = []
+
+    var opened: [URL] { lock.withLock { _opened } }
+    var recorded: [(name: String, before: [CGWindowID])] { lock.withLock { _recorded } }
+
+    var services: Store.Services {
+        Store.Services(
+            canOpen: { _ in self.hubInstalled },
+            open: { url in self.lock.withLock { self._opened.append(url) }; return true },
+            deviceHubWindows: { self.windows },
+            record: { name, before, url in
+                self.lock.withLock { self._recorded.append((name, before)) }
+                await self.startGate?.wait()
+                if let error = self.startError { throw error }
+                let recorder = FakeRecorder(url: url)
+                self.lock.withLock { self.recorders.append(recorder) }
+                return recorder
+            })
+    }
+}
+
+/// A recording that writes an empty video at its url when stopped, or fails to with `stopError`.
+final class FakeRecorder: MirrorRecording, @unchecked Sendable {
+    let url: URL
+    var stoppedByItself: ((Error?) -> Void)?
+    var stopError: Error?
+    /// Whether stopping writes the video (it stopped, but nothing was written, when not).
+    var writesVideo = true
+    private(set) var stops = 0
+
+    init(url: URL) {
+        self.url = url
+    }
+
+    func stop() async throws {
+        stops += 1
+        if let stopError { throw stopError }
+        if writesVideo { FileManager.default.createFile(atPath: url.path, contents: Data("video".utf8)) }
+    }
+}
+
+struct TestError: LocalizedError {
+    let errorDescription: String?
+    init(_ text: String) { errorDescription = text }
+}

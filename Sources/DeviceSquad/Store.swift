@@ -29,7 +29,7 @@ final class Store: ObservableObject {
     @Published private(set) var shooting: Set<String> = []
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
-    private var recorders: [String: AnyObject] = [:]
+    private var recorders: [String: MirrorRecording] = [:]
     /// The devices a link is being opened on, by id.
     @Published private(set) var opening: Set<String> = []
     /// The devices whose clipboard is being copied or pasted, by id.
@@ -52,6 +52,24 @@ final class Store: ObservableObject {
         case saving
     }
 
+    /// What the store asks of macOS and Device Hub: opening a file or the mirror, and recording the mirror. The real
+    /// ones, unless the tests stand in.
+    struct Services {
+        /// Whether some app (Device Hub, for the mirror) opens this URL.
+        var canOpen: (URL) -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil }
+        /// Opens a URL or file in the app that opens it: whether it did.
+        var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+        /// Device Hub's windows on screen now, front to back.
+        var deviceHubWindows: () -> [CGWindowID] = {
+            if #available(macOS 15.0, *) { return MirrorRecorder.deviceHubWindowIDs() }
+            return []
+        }
+        /// Starts recording a device's mirror once it's open (its window found by the device's name, and the windows
+        /// that were there `before` it opened) to a video at url.
+        var record: (_ deviceName: String, _ before: [CGWindowID], _ url: URL) async throws -> MirrorRecording
+            = Store.recordMirror
+    }
+
     /// The store the app made, for quitting: a recording going is saved first (AppDelegate).
     static weak var current: Store?
 
@@ -61,14 +79,17 @@ final class Store: ObservableObject {
     private let pasteboard: NSPasteboard
     /// Where screenshots and recordings are saved: where macOS saves screenshots, unless the tests say otherwise.
     private let folder: String?
+    private let services: Services
     private var polling = false
     /// Made-up devices for the README's screenshots (`--snapshot <dir> --demo`): it asks devicectl nothing.
     private var demo = false
 
-    init(defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, folder: String? = nil) {
+    init(defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, folder: String? = nil,
+         services: Services = Services()) {
         self.defaults = defaults
         self.pasteboard = pasteboard
         self.folder = folder
+        self.services = services
         showFiles = defaults.bool(forKey: "showFiles")
         devices = load([Device].self, "devices") ?? []
         lastHere = load([String: Date].self, "lastHere") ?? [:]
@@ -193,7 +214,7 @@ final class Store: ObservableObject {
             return
         }
         outcome = Outcome(path: path)
-        if showFiles { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+        if showFiles { _ = services.open(URL(fileURLWithPath: path)) }
     }
 
     /// Copy: the device's clipboard onto this Mac's. Paste: this Mac's clipboard onto the device's. Every item and type
@@ -271,12 +292,12 @@ final class Store: ObservableObject {
     /// it opened.
     @discardableResult
     func mirror(_ device: Device) -> Bool {
-        guard let url = Self.mirrorURL(for: device), NSWorkspace.shared.urlForApplication(toOpen: url) != nil else {
+        guard let url = Self.mirrorURL(for: device), services.canOpen(url) else {
             outcome = Outcome(error: "Mirroring needs Xcode's Device Hub, which isn't installed")
             return false
         }
         outcome = nil
-        return NSWorkspace.shared.open(url)
+        return services.open(url)
     }
 
     /// Starts recording a device's screen until stopRecording: its mirror in Device Hub, since a real iPhone's screen
@@ -288,16 +309,16 @@ final class Store: ObservableObject {
             return
         }
         recording[device.id] = .starting
-        let before = MirrorRecorder.deviceHubWindowIDs()
+        let before = services.deviceHubWindows()
         guard mirror(device) else {
             recording[device.id] = nil
             return
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("devicesquad-\(UUID().uuidString).mp4")
-        let recorder = MirrorRecorder(url: url)
+        let recorder: MirrorRecording
         do {
             // The mirror window is titled with the device's own name ("Big Phone – iOS 27.2.1"), not a nickname.
-            try await recorder.start(window: MirrorRecorder.window(of: device.name, before: before))
+            recorder = try await services.record(device.name, before, url)
         } catch {
             recording[device.id] = nil
             outcome = Outcome(error: error.localizedDescription)
@@ -311,8 +332,7 @@ final class Store: ObservableObject {
 
     /// Stops a recording and saves it where macOS saves screenshots, then opens it if showFiles.
     func stopRecording(_ device: Device) async {
-        guard #available(macOS 15.0, *), case .recording(let since) = recording[device.id],
-              let recorder = recorders[device.id] as? MirrorRecorder else { return }
+        guard case .recording(let since) = recording[device.id], let recorder = recorders[device.id] else { return }
         recording[device.id] = .saving
         defer {
             recording[device.id] = nil
@@ -324,7 +344,7 @@ final class Store: ObservableObject {
                                                               in: folder ?? Self.captureFolder()))
             try FileManager.default.moveItem(at: recorder.url, to: saved)
             outcome = Outcome(path: saved.path)
-            if showFiles { NSWorkspace.shared.open(saved) }
+            if showFiles { _ = services.open(saved) }
         } catch {
             outcome = Outcome(error: "\(title(device))'s recording didn't save: \(error.localizedDescription)")
         }
@@ -335,6 +355,15 @@ final class Store: ObservableObject {
         for device in devices where recording[device.id] != nil {
             await stopRecording(device)
         }
+    }
+
+    /// Records the mirror window in Device Hub with ScreenCaptureKit: the real Services.record.
+    nonisolated static func recordMirror(of deviceName: String, before: [CGWindowID],
+                                         to url: URL) async throws -> MirrorRecording {
+        guard #available(macOS 15.0, *) else { throw CocoaError(.featureUnsupported) }
+        let recorder = MirrorRecorder(url: url)
+        try await recorder.start(window: MirrorRecorder.window(of: deviceName, before: before))
+        return recorder
     }
 
     nonisolated static func mirrorURL(for device: Device) -> URL? { URL(string: "devices://device/open?id=\(device.id)") }

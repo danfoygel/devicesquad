@@ -2,6 +2,16 @@ import AppKit
 import AVFoundation
 import ScreenCaptureKit
 
+/// A recording of a device's mirror under way: MirrorRecorder, or the tests' stand-in for it.
+protocol MirrorRecording: AnyObject {
+    /// Where the video is being written.
+    var url: URL { get }
+    /// Called on the main thread when the recording stops by itself (its window closed, say), with why.
+    var stoppedByItself: ((Error?) -> Void)? { get set }
+    /// Stops and waits until the video is written.
+    func stop() async throws
+}
+
 /// One of Device Hub's windows, as MirrorRecorder.window sees it: which of them is a device's mirror.
 struct MirrorWindow: Equatable {
     let id: CGWindowID
@@ -29,7 +39,7 @@ struct MirrorWindow: Equatable {
 /// directly (devicectl's screen-record and Device Hub's Record Screen are for Simulators only), but its mirror can.
 /// Needs macOS 15 (SCRecordingOutput) and the Screen Recording permission.
 @available(macOS 15.0, *)
-final class MirrorRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
+final class MirrorRecorder: NSObject, MirrorRecording, SCStreamDelegate, SCRecordingOutputDelegate {
     enum Failure: LocalizedError {
         case permission
         case noWindow(String)
