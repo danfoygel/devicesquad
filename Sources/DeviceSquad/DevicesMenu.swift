@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 /// The menubar window: every paired iPhone and iPad at once, then, as the answers come, whether it's on the network
-/// (the dot), whether its screen is locked (a lock), when it was last seen, and for each one that's here a live mirror
-/// of its screen, a recording of that mirror, a screenshot, or its clipboard copied to or from this Mac's. Right-click a
-/// device to rename or hide it. It asks again each time it opens.
+/// (the dot), whether its screen is locked (a lock), when it was last seen, and for each one that's here a screenshot,
+/// a recording of its mirror, a live mirror of its screen, or its clipboard copied to or from this Mac's. Right-click a
+/// device to rename or hide it. Compact (at the bottom) shows the buttons' icons without their titles. It asks again
+/// each time it opens.
 struct DevicesMenu: View {
     @EnvironmentObject var store: Store
 
@@ -94,6 +95,9 @@ struct DevicesMenu: View {
     private var footer: some View {
         HStack {
             LoginToggle()
+            Toggle("Compact", isOn: $store.compact)
+                .toggleStyle(.checkbox)
+                .help("Show the buttons' icons without their titles")
             if !store.hidden.isEmpty {
                 Toggle("Show hidden (\(store.hidden.count))", isOn: $store.showHidden)
                     .toggleStyle(.checkbox)
@@ -155,22 +159,21 @@ private struct DeviceRow: View {
                 .help(store.seen(device, now: now).map { Format.day.string(from: $0) } ?? "")
                 .frame(minWidth: 60, alignment: .leading)  // "Just now", "12m ago" and "Now" all fit: the width holds
             HStack(spacing: 6) {
+                ScreenshotButton(device: device, here: here)
+                RecordButton(device: device, here: here, unlocked: unlocked)
                 Button {
                     store.mirror(device)
                 } label: {
-                    Label("Mirror", systemImage: "rectangle.on.rectangle")
+                    Face(icon: "rectangle.on.rectangle", title: "Mirror")
                 }
                 .disabled(!here || unlocked)
                 .help(!here ? "\(store.title(device)) isn't on the network"
                       : unlocked ? "Lock \(store.title(device)) first: Device Hub shows its screen only while it's locked"
                       : "Show \(store.title(device))'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate")
-                RecordButton(device: device, here: here, unlocked: unlocked)
-                ScreenshotButton(device: device, here: here)
                 ClipboardButton(device: device, here: here, direction: .fromDevice)
                 ClipboardButton(device: device, here: here, direction: .toDevice)
             }
             .controlSize(.small)
-            .labelStyle(.titleAndIcon)
             .fixedSize()  // the buttons keep their full titles; the device column gives way
         }
         .font(.callout)
@@ -244,24 +247,28 @@ private struct RecordButton: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
+            // As wide as its widest state ("Stop 00:00"), so it lines up with the other rows' Record while it records.
+            Face(icon: recording ? "stop.circle.fill" : "record.circle", tint: recording ? .red : nil,
+                 busy: state == .starting || state == .saving, icons: ["record.circle", "stop.circle.fill"],
+                 titles: ["Record", "Starting", "Saving", "Stop 00:00"], name: recording ? "Stop" : "Record") {
                 switch state {
                 case .recording(let since)?:
-                    Image(systemName: "stop.circle.fill").foregroundStyle(.red)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text("Stop \(Self.clock(context.date.timeIntervalSince(since)))").monospacedDigit()
+                        Text("Stop \(Self.clock(context.date.timeIntervalSince(since)))")
                     }
-                case .starting?, .saving?:
-                    ProgressView().controlSize(.mini)
-                    Text(state == .starting ? "Starting" : "Saving")
-                case nil:
-                    Image(systemName: "record.circle")
-                    Text("Record")
+                case .starting?: Text("Starting")
+                case .saving?: Text("Saving")
+                case nil: Text("Record")
                 }
             }
         }
         .disabled(state == .starting || state == .saving || (state == nil && (!here || unlocked)))
         .help(help(state))
+    }
+
+    private var recording: Bool {
+        if case .recording = store.recording[device.id] { return true }
+        return false
     }
 
     private func help(_ state: Store.Recording?) -> String {
@@ -290,14 +297,7 @@ private struct ScreenshotButton: View {
         Button {
             Task { await store.screenshot(device) }
         } label: {
-            HStack(spacing: 4) {
-                if busy {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "camera")
-                }
-                Text("Screenshot")
-            }
+            Face(icon: "camera", busy: busy, title: "Screenshot")
         }
         .disabled(busy || !here)
         .help(here ? "Take a screenshot of \(store.title(device))'s screen and open it (saved where macOS saves screenshots)"
@@ -318,19 +318,59 @@ private struct ClipboardButton: View {
         Button {
             Task { await store.clipboard(device, direction) }
         } label: {
-            HStack(spacing: 4) {
-                if busy {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: copy ? "doc.on.doc" : "doc.on.clipboard")
-                }
-                Text(copy ? "Copy" : "Paste")
-            }
+            Face(icon: copy ? "doc.on.doc" : "doc.on.clipboard", busy: busy, title: copy ? "Copy" : "Paste")
         }
         .disabled(busy || !here)
         .help(!here ? "\(store.title(device)) isn't on the network"
               : copy ? "Copy \(store.title(device))'s clipboard to this Mac's clipboard"
                      : "Paste this Mac's clipboard onto \(store.title(device))'s clipboard")
+    }
+}
+
+/// A button's icon and title, or only its icon in compact mode. It keeps the size of its widest state (each of its
+/// icons, a spinner while busy, each of its titles), so the buttons line up in columns down the table whatever state
+/// each row's is in, and the menu keeps its width as they change.
+private struct Face<Title: View>: View {
+    @EnvironmentObject var store: Store
+    let icon: String
+    var tint: Color?
+    var busy = false
+    /// Every icon and title this button can show, for its size.
+    var icons: [String] = []
+    var titles: [String] = []
+    /// What VoiceOver says for it in compact mode, with no title showing.
+    let name: String
+    @ViewBuilder let title: Title
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ZStack {
+                ForEach(icons, id: \.self) { Image(systemName: $0).hidden() }
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else if let tint {
+                    Image(systemName: icon).foregroundStyle(tint)
+                } else {
+                    Image(systemName: icon)
+                }
+            }
+            if !store.compact {
+                ZStack {
+                    ForEach(titles, id: \.self) { Text($0).hidden() }
+                    title
+                }
+                .monospacedDigit()  // a running clock keeps its width
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+    }
+}
+
+extension Face where Title == Text {
+    /// One icon and one title: the icon's place is kept while a spinner shows instead.
+    init(icon: String, busy: Bool = false, title: String) {
+        self.init(icon: icon, busy: busy, icons: [icon], titles: [title], name: title) { Text(title) }
     }
 }
 

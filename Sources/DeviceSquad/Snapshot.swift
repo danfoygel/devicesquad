@@ -33,8 +33,8 @@ enum Snapshot {
         NSApp.terminate(nil)
     }
 
-    /// demo.png and demo-dark.png (the devices), demo-recording.png (one being recorded, a screenshot just saved),
-    /// from a store of made-up devices kept apart from the app's own state.
+    /// demo.png and demo-dark.png (the devices), demo-recording.png (one being recorded, a screenshot just saved) and
+    /// demo-compact.png (the same, in compact mode), from a store of made-up devices kept apart from the app's own state.
     private static func runDemo(to dir: String) async {
         let suite = "local.devicesquad.demo"
         UserDefaults().removePersistentDomain(forName: suite)
@@ -46,6 +46,8 @@ enum Snapshot {
         let recording = Store(defaults: UserDefaults(suiteName: suite)!)
         recording.showDemo(recordingSince: Date().addingTimeInterval(-42))
         await save(DevicesMenu().environmentObject(recording), to: dir + "/demo-recording.png")
+        recording.compact = true
+        await save(DevicesMenu().environmentObject(recording), to: dir + "/demo-compact.png")
     }
 
     private static func captureLiveMenu(to path: String) async {
