@@ -282,7 +282,7 @@ private struct RecordButton: View {
                 switch state {
                 case .recording(let since)?:
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text("Stop \(Self.clock(context.date.timeIntervalSince(since)))")
+                        Text("Stop \(Format.clock(context.date.timeIntervalSince(since)))")
                     }
                 case .starting?: Text("Starting")
                 case .saving?: Text("Saving")
@@ -306,12 +306,6 @@ private struct RecordButton: View {
         case nil where unlocked: return "Lock \(store.title(device)) first: Device Hub shows its screen only while it's locked"
         default: return "Record \(store.title(device))'s screen: its mirror in Xcode's Device Hub, until you stop it (DeviceSquad needs the Screen Recording permission)"
         }
-    }
-
-    /// "0:07", "12:30".
-    static func clock(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
-        return "\(s / 60):" + String(format: "%02d", s % 60)
     }
 }
 

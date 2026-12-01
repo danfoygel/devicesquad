@@ -57,12 +57,18 @@ final class Store: ObservableObject {
 
     static let pollEvery: UInt64 = 300
     private let defaults: UserDefaults
+    /// This Mac's clipboard: what Paste and Open URL read.
+    private let pasteboard: NSPasteboard
+    /// Where screenshots and recordings are saved: where macOS saves screenshots, unless the tests say otherwise.
+    private let folder: String?
     private var polling = false
     /// Made-up devices for the README's screenshots (`--snapshot <dir> --demo`): it asks devicectl nothing.
     private var demo = false
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, folder: String? = nil) {
         self.defaults = defaults
+        self.pasteboard = pasteboard
+        self.folder = folder
         showFiles = defaults.bool(forKey: "showFiles")
         devices = load([Device].self, "devices") ?? []
         lastHere = load([String: Date].self, "lastHere") ?? [:]
@@ -181,7 +187,7 @@ final class Store: ObservableObject {
         guard !shooting.contains(device.id) else { return }
         shooting.insert(device.id)
         defer { shooting.remove(device.id) }
-        let path = Self.capturePath(for: title(device), ext: "png")
+        let path = Self.capturePath(for: title(device), ext: "png", in: folder ?? Self.captureFolder())
         if let error = await DeviceCtl.screenshot(udid: device.udid, to: path) {
             outcome = Outcome(error: "\(title(device))'s screenshot: \(error)")
             return
@@ -195,7 +201,7 @@ final class Store: ObservableObject {
     func clipboard(_ device: Device, _ direction: DeviceCtl.Clipboard) async {
         guard !clipping.contains(device.id) else { return }
         let name = title(device)
-        if direction == .toDevice && (NSPasteboard.general.pasteboardItems ?? []).isEmpty {
+        if direction == .toDevice && (pasteboard.pasteboardItems ?? []).isEmpty {
             outcome = Outcome(error: "This Mac's clipboard is empty: copy something first")
             return
         }
@@ -219,8 +225,7 @@ final class Store: ObservableObject {
     func openLink(_ device: Device) async {
         guard !opening.contains(device.id) else { return }
         let name = title(device)
-        guard let url = Self.link(from: NSPasteboard.general.string(forType: .URL)
-                                      ?? NSPasteboard.general.string(forType: .string)) else {
+        guard let url = Self.link(from: pasteboard.string(forType: .URL) ?? pasteboard.string(forType: .string)) else {
             outcome = Outcome(error: "There's no link on this Mac's clipboard: copy one first")
             return
         }
@@ -315,7 +320,8 @@ final class Store: ObservableObject {
         }
         do {
             try await recorder.stop()
-            let saved = URL(fileURLWithPath: Self.capturePath(for: title(device), at: since, ext: "mp4"))
+            let saved = URL(fileURLWithPath: Self.capturePath(for: title(device), at: since, ext: "mp4",
+                                                              in: folder ?? Self.captureFolder()))
             try FileManager.default.moveItem(at: recorder.url, to: saved)
             outcome = Outcome(path: saved.path)
             if showFiles { NSWorkspace.shared.open(saved) }
@@ -333,16 +339,20 @@ final class Store: ObservableObject {
 
     nonisolated static func mirrorURL(for device: Device) -> URL? { URL(string: "devices://device/open?id=\(device.id)") }
 
-    /// "<Name> 2026-12-01 at 13.04.05.<ext>" where macOS saves screenshots: its screencapture location when set, else
-    /// the Desktop. Screenshots and recordings both go there.
-    nonisolated static func capturePath(for name: String, at date: Date = Date(), ext: String) -> String {
-        let setting = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location")
-            .map { NSString(string: $0).expandingTildeInPath }
+    /// "<folder>/<Name> 2026-12-01 at 13.04.05.<ext>". Screenshots and recordings both go there.
+    nonisolated static func capturePath(for name: String, at date: Date = Date(), ext: String,
+                                        in folder: String) -> String {
+        folder + "/" + captureName(for: name, at: date, ext: ext)
+    }
+
+    /// Where macOS saves screenshots: its screencapture location when that's set and is a folder, else the Desktop.
+    nonisolated static func captureFolder(
+        setting: String? = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location")
+    ) -> String {
         var isDirectory: ObjCBool = false
-        let folder = setting.flatMap {
+        return setting.map { NSString(string: $0).expandingTildeInPath }.flatMap {
             FileManager.default.fileExists(atPath: $0, isDirectory: &isDirectory) && isDirectory.boolValue ? $0 : nil
         } ?? NSString(string: "~/Desktop").expandingTildeInPath
-        return folder + "/" + captureName(for: name, at: date, ext: ext)
     }
 
     nonisolated static func captureName(for name: String, at date: Date, ext: String) -> String {
