@@ -24,6 +24,8 @@ final class Store: ObservableObject {
     @Published var showHidden = false
     /// Whether a screenshot or recording opens once it's saved (in Preview, or whatever opens it). Off by default.
     @Published var showFiles: Bool { didSet { defaults.set(showFiles, forKey: "showFiles") } }
+    /// The buttons show only their icons, not their titles: the owner's choice, kept.
+    @Published var compact = false { didSet { defaults.set(compact, forKey: "compact") } }
     @Published private(set) var shooting: Set<String> = []
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
@@ -62,6 +64,7 @@ final class Store: ObservableObject {
         lastHere = load([String: Date].self, "lastHere") ?? [:]
         nicknames = load([String: String].self, "nicknames") ?? [:]
         hidden = Set(load([String].self, "hidden") ?? [])
+        compact = defaults.bool(forKey: "compact")
         Self.current = self
     }
 

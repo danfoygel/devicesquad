@@ -10,7 +10,7 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.png">
-    <img src="docs/demo.png" width="740" alt="The DeviceSquad menu: five devices, each with when it was last seen and Mirror, Record, Screenshot, Copy and Paste buttons">
+    <img src="docs/demo.png" width="740" alt="The DeviceSquad menu: five devices, each with when it was last seen and Screenshot, Record, Mirror, Copy and Paste buttons">
   </picture>
 </p>
 
@@ -71,6 +71,8 @@ Privacy & Security › Screen & System Audio Recording and turn it on again.
   every 5 minutes so "last seen" stays accurate. Checking never wakes a device.
 - Hiding a device only takes it out of the menu: it stays paired with your Mac, and nothing changes on the device.
   To get it back, tick **Show hidden** at the bottom of the menu, then right-click it and choose **Show in the list**.
+- Tick **Compact** at the bottom of the menu for a narrower menu: the buttons show only their icons (hover over one
+  to see what it does).
 - Apple Watches, Apple TVs and Simulators aren't listed.
 
 ## For developers
@@ -86,10 +88,10 @@ Recording permission across rebuilds (an ad hoc signature looks like a new app e
 
 To check the layout without clicking, `DeviceSquad.app/Contents/MacOS/DeviceSquad --snapshot <dir>` draws the menu
 with your real devices to `loading.png`, `menu.png`, `menu-dark.png` and `menu-live.png`, then quits. Add `--demo` to
-draw made-up devices instead (`demo.png`, `demo-dark.png`, `demo-recording.png`): that's how the screenshots in
+draw made-up devices instead (`demo.png`, `demo-dark.png`, `demo-recording.png`, `demo-compact.png`): that's how the screenshots in
 `docs/` are made.
 
-DeviceSquad keeps its state (the last list, last-seen times, nicknames and hidden devices) in its user defaults
+DeviceSquad keeps its state (the last list, last-seen times, nicknames, hidden devices and whether the menu is compact) in its user defaults
 (`local.devicesquad`).
 
 ### How it works
