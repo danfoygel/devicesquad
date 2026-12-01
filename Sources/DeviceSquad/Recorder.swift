@@ -2,11 +2,44 @@ import AppKit
 import AVFoundation
 import ScreenCaptureKit
 
+/// A recording of a device's mirror under way: MirrorRecorder, or the tests' stand-in for it.
+protocol MirrorRecording: AnyObject {
+    /// Where the video is being written.
+    var url: URL { get }
+    /// Called on the main thread when the recording stops by itself (its window closed, say), with why.
+    var stoppedByItself: ((Error?) -> Void)? { get set }
+    /// Stops and waits until the video is written.
+    func stop() async throws
+}
+
+/// One of Device Hub's windows, as MirrorRecorder.window sees it: which of them is a device's mirror.
+struct MirrorWindow: Equatable {
+    let id: CGWindowID
+    let title: String?
+
+    /// The mirror of a device among Device Hub's windows (`hub`), or nil to look again in a moment: the window titled
+    /// with the device's name; else the frontmost window in `order` (the window server's, front to back) that wasn't
+    /// there `before`; else, when the mirror was open already, the one the mirror URL brought to the front (after
+    /// 1.5 seconds), or the one that was in front all along (after `settle` seconds, so a mirror that's slow to open
+    /// isn't mistaken for it).
+    static func pick(_ hub: [MirrorWindow], of deviceName: String, order: [CGWindowID], before: [CGWindowID],
+                     waited: TimeInterval, settle: TimeInterval) -> CGWindowID? {
+        let ids = Set(hub.map(\.id))
+        if let titled = hub.first(where: { ($0.title ?? "").hasPrefix(deviceName + " ") }) { return titled.id }
+        if let new = order.first(where: { !before.contains($0) }), ids.contains(new) { return new }
+        if let front = order.first, before.contains(front),
+           (front != before.first && waited > 1.5) || waited > settle, ids.contains(front) {
+            return front
+        }
+        return nil
+    }
+}
+
 /// Records a device's mirror window in Xcode's Device Hub to a video: a real iPhone's screen can't be recorded
 /// directly (devicectl's screen-record and Device Hub's Record Screen are for Simulators only), but its mirror can.
 /// Needs macOS 15 (SCRecordingOutput) and the Screen Recording permission.
 @available(macOS 15.0, *)
-final class MirrorRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate {
+final class MirrorRecorder: NSObject, MirrorRecording, SCStreamDelegate, SCRecordingOutputDelegate {
     enum Failure: LocalizedError {
         case permission
         case noWindow(String)
@@ -73,18 +106,10 @@ final class MirrorRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
                 throw Failure.permission
             }
             let hub = content.windows.filter { $0.owningApplication?.bundleIdentifier == deviceHub }
-            if let titled = hub.first(where: { ($0.title ?? "").hasPrefix(deviceName + " ") }) { return titled }
-            let order = deviceHubWindowIDs()
-            if let new = order.first(where: { !before.contains($0) }), let found = hub.first(where: { $0.windowID == new }) {
-                return found
-            }
-            // Already open: the window the URL brought forward, or (after settle) the one that was in front already.
-            let waited = Date().timeIntervalSince(started)
-            if let front = order.first, before.contains(front),
-               (front != before.first && waited > 1.5) || waited > settle,
-               let found = hub.first(where: { $0.windowID == front }) {
-                return found
-            }
+            let picked = MirrorWindow.pick(hub.map { MirrorWindow(id: $0.windowID, title: $0.title) }, of: deviceName,
+                                           order: deviceHubWindowIDs(), before: before,
+                                           waited: Date().timeIntervalSince(started), settle: settle)
+            if let picked, let found = hub.first(where: { $0.windowID == picked }) { return found }
             if Date().timeIntervalSince(started) > wait {
                 let titles = hub.compactMap(\.title).filter { !$0.isEmpty }
                 throw Failure.noWindow(deviceName + (titles.isEmpty ? "" : " (Device Hub's windows: \(titles.joined(separator: ", ")))"))

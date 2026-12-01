@@ -110,8 +110,17 @@ enum DeviceCtl {
         return code == 0 ? nil : DeviceError(code: code, output: out).reason
     }
 
-    /// devicectl with --json-output: (exit status, its output, the JSON or nil).
+    /// What every devicectl command goes through: (args, timeout) → (exit status, its output, the JSON or nil). The
+    /// real devicectl, unless the tests put a fake one here.
+    typealias Runner = ([String], TimeInterval) async -> (Int32, String, [String: Any]?)
+    static var runner: Runner = devicectl
+
     static func run(_ args: [String], timeout: TimeInterval) async -> (Int32, String, [String: Any]?) {
+        await runner(args, timeout)
+    }
+
+    /// devicectl with --json-output: (exit status, its output, the JSON or nil).
+    static func devicectl(_ args: [String], timeout: TimeInterval) async -> (Int32, String, [String: Any]?) {
         let path = FileManager.default.temporaryDirectory
             .appendingPathComponent("devicesquad-\(UUID().uuidString).json").path
         defer { try? FileManager.default.removeItem(atPath: path) }

@@ -113,22 +113,31 @@ enum Format {
         return f
     }()
 
-    static func ago(_ date: Date?) -> String {
+    static func ago(_ date: Date?, now: Date = Date()) -> String {
         guard let date else { return "never" }
-        let seconds = Int(Date().timeIntervalSince(date))
+        let seconds = Int(now.timeIntervalSince(date))
         return seconds < 60 ? "just now" : "\(seconds / 60)m ago"
     }
 
     /// When a device was last on the network: "Now", "12m ago", "3h ago", "Yesterday 7:06 PM", "Nov 28, 7:06 PM".
+    /// Today and yesterday are `now`'s, not the clock's.
     static func seen(_ date: Date, here: Bool, now: Date = Date()) -> String {
         if here { return "Now" }
         let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
         if minutes < 1 { return "Just now" }
         if minutes < 60 { return "\(minutes)m ago" }
         if minutes < 12 * 60 { return "\(minutes / 60)h ago" }
-        if Calendar.current.isDateInToday(date) { return "Today " + time.string(from: date) }
-        if Calendar.current.isDateInYesterday(date) { return "Yesterday " + time.string(from: date) }
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: now) { return "Today " + time.string(from: date) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday " + time.string(from: date) }
         return day.string(from: date)
+    }
+
+    /// How long a recording has been going: "0:07", "12:30".
+    static func clock(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds))
+        return "\(s / 60):" + String(format: "%02d", s % 60)
     }
 }
 

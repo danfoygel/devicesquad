@@ -1,0 +1,47 @@
+# Builds DeviceSquad and runs its tests on every pull request and every push to main, with a coverage table in the
+# run's summary.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Test
+        run: swift test --enable-code-coverage
+
+      - name: Coverage
+        run: |
+          codecov=$(dirname "$(swift test --show-codecov-path)")
+          binary=$(find .build -path '*DeviceSquadTests.xctest/Contents/MacOS/DeviceSquadTests' -type f | head -1)
+          report=$(xcrun llvm-cov report "$binary" -instr-profile="$codecov/default.profdata" \
+            -ignore-filename-regex='Tests/|\.build/' | sed 's|.*/Sources/DeviceSquad/||')
+          echo "$report"
+          {
+            echo '### Coverage'
+            echo '```'
+            echo "$report"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Release build
+        run: swift build -c release
