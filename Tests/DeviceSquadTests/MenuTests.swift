@@ -1,0 +1,308 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import DeviceSquad
+
+/// The menu: each row's rules (which buttons work, what hovering says), and its layout as answers come and buttons
+/// work: drawn off screen, as `--snapshot` draws it.
+@MainActor
+final class MenuTests: XCTestCase {
+    private var suite: String!
+    private var defaults: UserDefaults!
+    private var folder: URL!
+    private var hub: FakeServices!
+    private let (phone, pad, away) = { let d = Fixtures.devices(); return (d[0], d[1], d[2]) }()
+
+    override func setUpWithError() throws {
+        _ = NSApplication.shared
+        suite = "devicesquad-test-\(UUID().uuidString)"
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        hub = FakeServices()
+    }
+
+    override func tearDownWithError() throws {
+        DeviceCtl.runner = DeviceCtl.devicectl
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: folder)
+        for recorder in hub.recorders { try? FileManager.default.removeItem(at: recorder.url) }
+    }
+
+    private func makeStore() -> Store {
+        Store(defaults: defaults, pasteboard: NSPasteboard(name: .init(suite)), folder: folder.path,
+              services: hub.services)
+    }
+
+    /// Blue Phone locked, the iPad unlocked, Sam’s phone away.
+    private func listedStore(other: @escaping FakeDeviceCtl.Answer = { _, _ in (0, "", nil) }) async -> Store {
+        FakeDeviceCtl.fixture(locks: [phone.udid: true, pad.udid: false], other: other)
+        let store = makeStore()
+        await store.refresh()
+        return store
+    }
+
+    private func row(_ store: Store, _ device: Device) -> DeviceRowState { DeviceRowState(store: store, device: device) }
+
+    /// Draws the menu and says its size: the size the menubar window takes.
+    private func draw(_ store: Store, dark: Bool = false) throws -> CGSize {
+        let host = NSHostingView(rootView: DevicesMenu().environmentObject(store))
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        XCTAssertGreaterThan(host.bounds.width, 0)
+        XCTAssertGreaterThan(host.bounds.height, 0)
+        return host.fittingSize
+    }
+
+    private func width(_ store: Store) throws -> CGFloat { try draw(store).width }
+
+    // MARK: Each row's rules
+
+    /// The saved list, before devicectl answers: nothing is known to be here, so no button works yet.
+    func testRowsBeforeTheListing() async {
+        _ = await listedStore()
+        let store = makeStore()   // the next launch, before it asks
+        for device in [phone, pad, away] {
+            let saved = row(store, device)
+            XCTAssertFalse(saved.here)
+            XCTAssertEqual(saved.dotHelp, "Looking…")
+            XCTAssertEqual(saved.lock, .none)
+            for control in [saved.screenshot, saved.record, saved.mirror, saved.clipboard(.fromDevice),
+                            saved.clipboard(.toDevice), saved.openLink] {
+                XCTAssertEqual(control, .init(enabled: false, help: "\(device.name) isn't on the network"))
+            }
+        }
+    }
+
+    /// Listed, and asking each one that's here whether it's locked: a spinner by those, and nothing blocked yet.
+    func testRowsWhileAskingAboutLocks() async {
+        let gate = Gate()
+        FakeDeviceCtl.fixture(locks: [phone.udid: true, pad.udid: false], lockGate: gate)
+        let store = makeStore()
+        let refreshing = Task { await store.refresh() }
+        while !store.listed { await Task.yield() }
+        XCTAssertEqual([row(store, phone).lock, row(store, pad).lock, row(store, away).lock], [.asking, .asking, .none])
+        XCTAssertTrue(row(store, pad).mirror.enabled)   // unknown blocks nothing
+        gate.release()
+        await refreshing.value
+        XCTAssertEqual([row(store, phone).lock, row(store, pad).lock, row(store, away).lock], [.locked, .none, .none])
+    }
+
+    func testRowsOnceEveryAnswerIsIn() async {
+        let store = await listedStore()
+        let locked = row(store, phone), unlocked = row(store, pad), gone = row(store, away)
+        XCTAssertEqual([locked.dotHelp, unlocked.dotHelp, gone.dotHelp],
+                       ["On this Mac's Wi-Fi", "On a cable to this Mac", "Not on the network"])
+        XCTAssertEqual(locked.seen(now: Date()), "Now")
+
+        // Locked: Device Hub can mirror it, so Mirror and Record work.
+        XCTAssertEqual(locked.mirror, .init(enabled: true, help: "Show Blue Phone's screen live in Xcode's Device Hub, with Home, Screenshot and Rotate"))
+        XCTAssertTrue(locked.record.enabled)
+        XCTAssertTrue(locked.record.help.hasPrefix("Record Blue Phone's screen: its mirror in Xcode's Device Hub"))
+        XCTAssertTrue(locked.screenshot.enabled)
+
+        // Unlocked: Mirror and Record wait for it to be locked; the rest work.
+        let lockFirst = "Lock iPad first: Device Hub shows its screen only while it's locked"
+        XCTAssertEqual(unlocked.mirror, .init(enabled: false, help: lockFirst))
+        XCTAssertEqual(unlocked.record, .init(enabled: false, help: lockFirst))
+        XCTAssertEqual(unlocked.screenshot, .init(enabled: true, help: "Take a screenshot of iPad's screen and open it (saved where macOS saves screenshots)"))
+        XCTAssertEqual(unlocked.clipboard(.fromDevice), .init(enabled: true, help: "Copy iPad's clipboard to this Mac's clipboard"))
+        // Paste and Open URL wait for something on this Mac's clipboard: a link does for both.
+        XCTAssertEqual(unlocked.clipboard(.toDevice), .init(enabled: false, help: "Nothing on this Mac's clipboard can go to iPad: copy text, a link or an image"))
+        XCTAssertEqual(unlocked.openLink, .init(enabled: false, help: "There's no link on this Mac's clipboard: copy one to open it on iPad"))
+        let pasteboard = NSPasteboard(name: .init(suite))
+        pasteboard.clearContents()
+        pasteboard.setString("apple.com/iphone", forType: .string)
+        store.readClipboard()
+        XCTAssertEqual(row(store, pad).clipboard(.toDevice), .init(enabled: true, help: "Paste this Mac's clipboard onto iPad's clipboard"))
+        XCTAssertTrue(row(store, pad).openLink.enabled)
+        XCTAssertTrue(row(store, pad).openLink.help.hasPrefix("Open apple.com/iphone (the link on this Mac's clipboard) on iPad: "))
+        pasteboard.clearContents()
+        pasteboard.setString("hello there", forType: .string)   // text, not a link
+        store.readClipboard()
+        XCTAssertTrue(row(store, pad).clipboard(.toDevice).enabled)
+        XCTAssertFalse(row(store, pad).openLink.enabled)
+        pasteboard.releaseGlobally()
+
+        // Away: nothing works.
+        for control in [gone.screenshot, gone.record, gone.mirror, gone.clipboard(.fromDevice), gone.openLink] {
+            XCTAssertEqual(control, .init(enabled: false, help: "Sam’s phone isn't on the network"))
+        }
+    }
+
+    /// A button that's working shows a spinner and can't be clicked again; the others in its row still work.
+    func testBusyButtons() async throws {
+        let gate = Gate()
+        let store = await listedStore { _, _ in
+            await gate.wait()
+            return (1, "ERROR: Operation timed out", nil)
+        }
+        let pasteboard = NSPasteboard(name: .init(suite))
+        pasteboard.clearContents()
+        pasteboard.setString("apple.com", forType: .string)
+        let work = [
+            Task { await store.screenshot(pad) },
+            Task { await store.clipboard(pad, .fromDevice) },
+            Task { await store.openLink(pad) },
+        ]
+        while store.shooting.isEmpty || store.clipping.isEmpty || store.opening.isEmpty { await Task.yield() }
+        let busy = row(store, pad)
+        for control in [busy.screenshot, busy.clipboard(.fromDevice), busy.clipboard(.toDevice), busy.openLink] {
+            XCTAssertEqual([control.busy, control.enabled], [true, false])
+        }
+        XCTAssertEqual(row(store, phone).screenshot.busy, false)
+        gate.release()
+        for task in work { await task.value }
+        XCTAssertEqual(row(store, pad).screenshot, .init(enabled: true, help: busy.screenshot.help))
+        pasteboard.releaseGlobally()
+    }
+
+    /// Record: Starting waits; Stop works even if the device has been unlocked since.
+    func testRecordButton() async {
+        let gate = Gate()
+        hub.startGate = gate
+        let store = await listedStore()
+        let starting = Task { await store.startRecording(phone) }
+        while hub.recorded.isEmpty { await Task.yield() }
+        XCTAssertEqual([row(store, phone).record.busy, row(store, phone).record.enabled], [true, false])
+        gate.release()
+        await starting.value
+
+        FakeDeviceCtl.fixture(locks: [phone.udid: false])
+        await store.refresh(force: true)
+        let unlocked = row(store, phone)
+        XCTAssertEqual(unlocked.record, .init(enabled: true, help: "Stop and save the recording where macOS saves screenshots, then open it"))
+        XCTAssertFalse(unlocked.mirror.enabled)
+        await store.stopRecording(phone)
+    }
+
+    /// The model, and the device's own name when it has a nickname.
+    func testCaption() async {
+        let store = await listedStore()
+        XCTAssertEqual(row(store, phone).caption, "iPhone 17")
+        XCTAssertEqual(row(store, pad).caption, " ")   // no model: a blank line keeps the row's height
+        store.rename(phone, to: "QA iPhone")
+        store.rename(pad, to: "Design iPad")
+        XCTAssertEqual(row(store, phone).caption, "iPhone 17 · Blue Phone")
+        XCTAssertEqual(row(store, pad).caption, "iPad")
+        XCTAssertEqual(row(store, phone).title, "QA iPhone")
+        store.setHidden(pad, true)
+        XCTAssertTrue(row(store, pad).hidden)
+    }
+
+    func testEmptyMenuText() async {
+        let none = FakeDeviceCtl { _, _ in (0, "", ["result": ["devices": []]]) }
+        none.install()
+        let store = makeStore()
+        XCTAssertEqual(DevicesMenu.emptyText(store),
+                       "No iPhone or iPad is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub).")
+
+        let gate = Gate()
+        FakeDeviceCtl { _, _ in
+            await gate.wait()
+            return (0, "", Fixtures.listingJSON)
+        }.install()
+        let refreshing = Task { await store.refresh(force: true) }
+        while !store.refreshing { await Task.yield() }
+        XCTAssertEqual(DevicesMenu.emptyText(store), "Looking for devices…")
+        gate.release()
+        await refreshing.value
+
+        for device in [phone, pad, away] { store.setHidden(device, true) }
+        XCTAssertEqual(DevicesMenu.emptyText(store), "Every device is hidden.")
+    }
+
+    // MARK: Layout
+
+    /// The list shows the moment the menu opens, then fills in: the menu keeps its width throughout.
+    func testWidthHoldsAsAnswersCome() async throws {
+        _ = await listedStore()
+        let gate = Gate()
+        FakeDeviceCtl.fixture(locks: [phone.udid: true, pad.udid: false], lockGate: gate)
+        let store = makeStore()
+        let opening = try width(store)   // the saved list
+
+        let refreshing = Task { await store.refresh() }
+        while !store.listed { await Task.yield() }
+        let asking = try width(store)
+        gate.release()
+        await refreshing.value
+        let answered = try width(store)
+
+        XCTAssertEqual(asking, opening)
+        XCTAssertEqual(answered, opening)
+    }
+
+    /// Spinners, Starting, a running Stop clock and the line under the list don't widen it either; long messages wrap.
+    func testWidthHoldsWhileButtonsWork() async throws {
+        let gate = Gate()
+        let store = await listedStore { _, _ in
+            await gate.wait()
+            return (1, "ERROR: " + String(repeating: "a very long reason ", count: 6), nil)
+        }
+        let plain = try width(store)
+
+        hub.startGate = gate
+        let work = [Task { await store.screenshot(pad) }, Task { await store.clipboard(pad, .fromDevice) },
+                    Task { await store.startRecording(phone) }]
+        while store.shooting.isEmpty || store.clipping.isEmpty || hub.recorded.isEmpty { await Task.yield() }
+        XCTAssertEqual(try width(store), plain, "while busy")
+        gate.release()
+        for task in work { await task.value }
+
+        guard case .recording? = store.recording[phone.id] else { return XCTFail("expected a recording") }
+        XCTAssertEqual(try width(store), plain, "while recording")
+        await store.clipboard(pad, .fromDevice)   // a long error
+        XCTAssertGreaterThan(store.outcome?.error?.count ?? 0, 100)
+        XCTAssertEqual(try width(store), plain, "with a long error")
+        await store.stopRecording(phone)   // a saved file
+        XCTAssertNotNil(store.outcome?.path)
+        XCTAssertEqual(try width(store), plain, "with a saved file")
+
+        // devicectl stops answering: its long problem wraps across the table.
+        FakeDeviceCtl { _, _ in (1, "ERROR: " + String(repeating: "the tunnel is down ", count: 6), nil) }.install()
+        await store.refresh(force: true)
+        XCTAssertNotNil(store.problem)
+        XCTAssertEqual(try width(store), plain, "with a problem")
+    }
+
+    func testCompactIsNarrower() async throws {
+        let store = await listedStore()
+        let full = try width(store)
+        store.compact = true
+        XCTAssertLessThan(try width(store), full * 0.8)
+        store.compact = false
+        XCTAssertEqual(try width(store), full)
+    }
+
+    /// With no rows, the message sets the width, and a long problem wraps to it.
+    func testEmptyMenus() async throws {
+        FakeDeviceCtl { _, _ in (0, "", ["result": ["devices": []]]) }.install()
+        let store = makeStore()
+        await store.refresh()
+        let empty = try width(store)
+        XCTAssertEqual(empty, 420)   // the message's 392, and its padding
+
+        FakeDeviceCtl { _, _ in (1, "ERROR: " + String(repeating: "devicectl failed badly ", count: 6), nil) }.install()
+        await store.refresh(force: true)
+        XCTAssertNotNil(store.problem)
+        XCTAssertEqual(try width(store), empty, "with a problem")
+
+        let hiding = await listedStore()
+        for device in [phone, pad, away] { hiding.setHidden(device, true) }
+        // Every device hidden: the footer's added "Show hidden (3)" needs more than the message's width, so the
+        // footer sets it (473 rather than 420 on macOS 26).
+        let allHidden = try width(hiding)
+        XCTAssertGreaterThanOrEqual(allHidden, empty, "every device hidden")
+        hiding.showHidden = true
+        XCTAssertGreaterThan(try width(hiding), allHidden)
+    }
+
+    func testDarkMode() async throws {
+        let store = await listedStore()
+        XCTAssertEqual(try draw(store, dark: true), try draw(store))
+    }
+}

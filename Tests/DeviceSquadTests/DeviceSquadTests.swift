@@ -2,33 +2,7 @@ import XCTest
 @testable import DeviceSquad
 
 final class DeviceSquadTests: XCTestCase {
-    /// `devicectl list devices --json-output` trimmed to what DeviceSquad reads: a phone on the Wi-Fi, an iPad on a
-    /// cable, a phone that's away, and a watch and a Simulator, which the menu leaves out.
-    private let listing = """
-    {"result": {"devices": [
-      {"identifier": "AAAA-1", "deviceProperties": {"name": "Blue Phone"},
-       "hardwareProperties": {"udid": "00008150-A", "reality": "physical", "deviceType": "iPhone", "marketingName": "iPhone 17"},
-       "connectionProperties": {"tunnelState": "disconnected", "transportType": "localNetwork",
-                                "lastConnectionDate": "2026-12-01T20:42:00.000Z"}},
-      {"identifier": "CCCC-3", "deviceProperties": {"name": "iPad"},
-       "hardwareProperties": {"udid": "00008110-C", "reality": "physical", "deviceType": "iPad"},
-       "connectionProperties": {"tunnelState": "connected", "transportType": "wired"}},
-      {"identifier": "BBBB-2", "deviceProperties": {"name": "Sam’s phone"},
-       "hardwareProperties": {"udid": "00008130-B", "reality": "physical", "deviceType": "iPhone"},
-       "connectionProperties": {"tunnelState": "unavailable", "lastConnectionDate": "2026-12-01T14:58:00Z"}},
-      {"identifier": "DDDD-4", "deviceProperties": {"name": "Lee’s Apple Watch"},
-       "hardwareProperties": {"udid": "00008301-D", "reality": "physical", "deviceType": "appleWatch"},
-       "connectionProperties": {"tunnelState": "disconnected"}},
-      {"identifier": "SIM-5", "deviceProperties": {"name": "iPhone 17 Pro"},
-       "hardwareProperties": {"udid": "SIM", "reality": "simulated", "deviceType": "iPhone"},
-       "connectionProperties": {"tunnelState": "connected"}}
-    ]}}
-    """
-
-    private func devices() throws -> [Device] {
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(listing.utf8)) as? [String: Any])
-        return DeviceCtl.parseList(json)
-    }
+    private func devices() throws -> [Device] { Fixtures.devices() }
 
     func testListsPairedPhonesAndIPadsOnly() throws {
         let found = try devices()
@@ -45,6 +19,27 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertNil(pad.lastConnection)
     }
 
+    func testListingEdgeCases() {
+        let found = DeviceCtl.parseList(Fixtures.json("""
+        {"result": {"devices": [
+          {"identifier": "E-1", "hardwareProperties": {"udid": "U1", "reality": "physical", "deviceType": "iPad"},
+           "connectionProperties": {}},
+          {"hardwareProperties": {"udid": "U2", "reality": "physical", "deviceType": "iPhone"}},
+          {"identifier": "E-3", "hardwareProperties": {"reality": "physical", "deviceType": "iPhone"}},
+          {"identifier": "E-4", "deviceProperties": {"name": "No hardware"}}
+        ]}}
+        """))
+        // No name: called by its kind. No identifier or no udid: left out, as devicectl's commands couldn't reach it.
+        XCTAssertEqual(found.map(\.id), ["E-1"])
+        XCTAssertEqual(found.first?.name, "iPad")
+        XCTAssertEqual([found.first?.here, found.first?.cable], [false, false])
+        XCTAssertNil(found.first?.model)
+        XCTAssertEqual(DeviceCtl.parseList([:]), [])
+        XCTAssertEqual(DeviceCtl.parseList(["result": ["devices": "no"]]), [])
+        XCTAssertNil(DeviceCtl.date("yesterday"))
+        XCTAssertNil(DeviceCtl.date(nil))
+    }
+
     func testFailureReasons() {
         XCTAssertEqual(DeviceError(code: 1, output: "ERROR: The device is locked (10003)").reason, "it's locked: unlock it")
         XCTAssertEqual(DeviceError(code: 1, output: "error: Operation timed out").reason,
@@ -53,6 +48,16 @@ final class DeviceSquadTests: XCTestCase {
                        "devicectl isn't available: install Xcode")
         XCTAssertEqual(DeviceError(code: 1, output: "something\nERROR: Bad thing happened\nmore").reason,
                        "ERROR: Bad thing happened")
+        XCTAssertEqual(DeviceError(code: -1, output: "The file doesn't exist.").reason, "devicectl isn't available: install Xcode")
+        XCTAssertEqual(DeviceError(code: 1, output: "Connection reset by peer").reason, "the connection dropped: try again")
+        XCTAssertEqual(DeviceError(code: 1, output: "NWError 57").reason, "the connection dropped: try again")
+        XCTAssertEqual(DeviceError(code: 1, output: "ERROR: Device not found (4016)").reason,
+                       "it's not answering: wake it, same Wi-Fi, or a cable")
+        // Nothing it recognises: the line that says what failed, else the last line, else the exit status.
+        XCTAssertEqual(DeviceError(code: 1, output: "first\n  last  \n").reason, "last")
+        XCTAssertEqual(DeviceError(code: 9, output: "").reason, "exit 9")
+        let long = "ERROR: " + String(repeating: "x", count: 200)
+        XCTAssertEqual(DeviceError(code: 1, output: long).reason, String(long.prefix(120)))
     }
 
     func testSeenText() {
@@ -63,6 +68,32 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertEqual(Format.seen(now.addingTimeInterval(-(3 * 3600 + 60)), here: false, now: now), "3h ago")
         let old = now.addingTimeInterval(-10 * 86400)
         XCTAssertEqual(Format.seen(old, here: false, now: now), Format.day.string(from: old))
+        XCTAssertEqual(Format.seen(now.addingTimeInterval(60), here: false, now: now), "Just now")   // clocks disagree
+    }
+
+    /// More than 12 hours ago: today's or yesterday's time, by `now`'s day, whatever the clock says.
+    func testSeenTodayAndYesterday() throws {
+        func at(_ day: Int, _ hour: Int) throws -> Date {
+            try XCTUnwrap(DateComponents(calendar: .current, year: 2025, month: 3, day: day, hour: hour).date)
+        }
+        let late = try at(20, 23), morning = try at(20, 9)
+        XCTAssertEqual(Format.seen(morning, here: false, now: late), "Today " + Format.time.string(from: morning))
+        let evening = try at(19, 20)
+        XCTAssertEqual(Format.seen(evening, here: false, now: try at(20, 10)), "Yesterday " + Format.time.string(from: evening))
+        let before = try at(18, 20)
+        XCTAssertEqual(Format.seen(before, here: false, now: try at(20, 10)), Format.day.string(from: before))
+    }
+
+    func testUpdatedAndRecordingClocks() {
+        let now = Date()
+        XCTAssertEqual(Format.ago(nil, now: now), "never")
+        XCTAssertEqual(Format.ago(now.addingTimeInterval(-59), now: now), "just now")
+        XCTAssertEqual(Format.ago(now.addingTimeInterval(-5 * 60 - 3), now: now), "5m ago")
+
+        XCTAssertEqual(Format.clock(0), "0:00")
+        XCTAssertEqual(Format.clock(7.9), "0:07")
+        XCTAssertEqual(Format.clock(12 * 60 + 30), "12:30")
+        XCTAssertEqual(Format.clock(-3), "0:00")
     }
 
     func testScreenshotAndRecordingNames() throws {
@@ -90,6 +121,9 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertEqual(Clip(items: 1, types: ["com.adobe.pdf"]).what, "1 item")
         XCTAssertEqual(Clip(items: 3, types: ["public.png"]).what, "3 items")
         XCTAssertEqual(Clip(items: 0, types: []).what, "nothing")
+        XCTAssertEqual(Clip(items: 1, types: ["public.html"]).what, "text")
+        XCTAssertEqual(Clip(items: 1, types: ["public.heic"]).what, "an image")
+        XCTAssertEqual(Clip(items: 1, types: []).what, "1 item")
     }
 
     /// What on this Mac's clipboard shows Paste: something a device can take, not files copied in Finder.
@@ -120,6 +154,18 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertNil(link("v1.2"))
         XCTAssertNil(link("12:30"))
         XCTAssertNil(Store.link(from: nil))
+        XCTAssertNil(link(""))
+        XCTAssertNil(link("https://apple.com\nhttps://example.com"))   // several lines
+        XCTAssertEqual(link("tel:+15551234567"), "tel:+15551234567")
+        XCTAssertEqual(link("HTTPS://Apple.com/x"), "HTTPS://Apple.com/x")
+        XCTAssertEqual(link("sub.example.co.uk/a?b=1"), "https://sub.example.co.uk/a?b=1")
+        // Not taken as links: a dev server without its scheme, an IP address, a file name, a dot first.
+        XCTAssertNil(link("localhost:3000"))
+        XCTAssertNil(link("192.168.1.10:8080/x"))
+        XCTAssertNil(link("192.168.1.10"))
+        XCTAssertNil(link("notes.txt2"))
+        XCTAssertNil(link(".apple.com"))
+        XCTAssertEqual(link("http://localhost:3000/a"), "http://localhost:3000/a")
 
         // On the clipboard: its URL, else its text; nothing for files copied in Finder, whose text is their names.
         let web = [["public.url", "public.utf8-plain-text"]]
@@ -132,6 +178,10 @@ final class DeviceSquadTests: XCTestCase {
 
         XCTAssertEqual(Store.shortLink(URL(string: "https://www.apple.com/")!), "apple.com")
         XCTAssertEqual(Store.shortLink(URL(string: "myapp://settings")!), "myapp://settings")
+        XCTAssertEqual(Store.shortLink(URL(string: "http://www.example.com/a/")!), "example.com/a")
+        let long = Store.shortLink(URL(string: "https://example.com/" + String(repeating: "a", count: 60))!)
+        XCTAssertEqual(long.count, 50)
+        XCTAssertEqual(long, "example.com/" + String(repeating: "a", count: 37) + "…")
         XCTAssertEqual(DeviceError(code: 1, output: "ERROR: Unable to determine the default application for the specified URL. (com.apple.dt.CoreDeviceError error 10007 (0x2717))").reason,
                        "no app on it opens that kind of link")
     }

@@ -30,7 +30,7 @@ final class Store: ObservableObject {
     @Published private(set) var shooting: Set<String> = []
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
-    private var recorders: [String: AnyObject] = [:]
+    private var recorders: [String: MirrorRecording] = [:]
     /// The devices a link is being opened on, by id.
     @Published private(set) var opening: Set<String> = []
     /// The devices whose clipboard is being copied or pasted, by id.
@@ -58,17 +58,44 @@ final class Store: ObservableObject {
         case saving
     }
 
+    /// What the store asks of macOS and Device Hub: opening a file or the mirror, and recording the mirror. The real
+    /// ones, unless the tests stand in.
+    struct Services {
+        /// Whether some app (Device Hub, for the mirror) opens this URL.
+        var canOpen: (URL) -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil }
+        /// Opens a URL or file in the app that opens it: whether it did.
+        var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+        /// Device Hub's windows on screen now, front to back.
+        var deviceHubWindows: () -> [CGWindowID] = {
+            if #available(macOS 15.0, *) { return MirrorRecorder.deviceHubWindowIDs() }
+            return []
+        }
+        /// Starts recording a device's mirror once it's open (its window found by the device's name, and the windows
+        /// that were there `before` it opened) to a video at url.
+        var record: (_ deviceName: String, _ before: [CGWindowID], _ url: URL) async throws -> MirrorRecording
+            = Store.recordMirror
+    }
+
     /// The store the app made, for quitting: a recording going is saved first (AppDelegate).
     static weak var current: Store?
 
     static let pollEvery: UInt64 = 300
     private let defaults: UserDefaults
+    /// This Mac's clipboard: what Paste and Open URL read.
+    private let pasteboard: NSPasteboard
+    /// Where screenshots and recordings are saved: where macOS saves screenshots, unless the tests say otherwise.
+    private let folder: String?
+    private let services: Services
     private var polling = false
     /// Made-up devices for the README's screenshots (`--snapshot <dir> --demo`): it asks devicectl nothing.
     private var demo = false
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, folder: String? = nil,
+         services: Services = Services()) {
         self.defaults = defaults
+        self.pasteboard = pasteboard
+        self.folder = folder
+        self.services = services
         showFiles = defaults.bool(forKey: "showFiles")
         devices = load([Device].self, "devices") ?? []
         lastHere = load([String: Date].self, "lastHere") ?? [:]
@@ -189,13 +216,13 @@ final class Store: ObservableObject {
         guard !shooting.contains(device.id) else { return }
         shooting.insert(device.id)
         defer { shooting.remove(device.id) }
-        let path = Self.capturePath(for: title(device), ext: "png")
+        let path = Self.capturePath(for: title(device), ext: "png", in: folder ?? Self.captureFolder())
         if let error = await DeviceCtl.screenshot(udid: device.udid, to: path) {
             outcome = Outcome(error: "\(title(device))'s screenshot: \(error)")
             return
         }
         outcome = Outcome(path: path)
-        if showFiles { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+        if showFiles { _ = services.open(URL(fileURLWithPath: path)) }
     }
 
     /// Copy: the device's clipboard onto this Mac's. Paste: this Mac's clipboard onto the device's. Every item and type
@@ -249,12 +276,11 @@ final class Store: ObservableObject {
     /// Reads this Mac's clipboard into canPaste and clipboardLink, when it has changed since the last read (cheap
     /// enough to ask every second). The demo keeps what it set.
     func readClipboard() {
-        let board = NSPasteboard.general
-        guard !demo, board.changeCount != clipboardChange else { return }
-        clipboardChange = board.changeCount
-        let items = (board.pasteboardItems ?? []).map { $0.types.map(\.rawValue) }
+        guard !demo, pasteboard.changeCount != clipboardChange else { return }
+        clipboardChange = pasteboard.changeCount
+        let items = (pasteboard.pasteboardItems ?? []).map { $0.types.map(\.rawValue) }
         canPaste = Self.pasteable(items)
-        clipboardLink = Self.link(items, url: board.string(forType: .URL), text: board.string(forType: .string))
+        clipboardLink = Self.link(items, url: pasteboard.string(forType: .URL), text: pasteboard.string(forType: .string))
     }
 
     /// Whether a clipboard holding these items (each one's types, as UTIs) has something a device can take: text
@@ -304,12 +330,12 @@ final class Store: ObservableObject {
     /// it opened.
     @discardableResult
     func mirror(_ device: Device) -> Bool {
-        guard let url = Self.mirrorURL(for: device), NSWorkspace.shared.urlForApplication(toOpen: url) != nil else {
+        guard let url = Self.mirrorURL(for: device), services.canOpen(url) else {
             outcome = Outcome(error: "Mirroring needs Xcode's Device Hub, which isn't installed")
             return false
         }
         outcome = nil
-        return NSWorkspace.shared.open(url)
+        return services.open(url)
     }
 
     /// Starts recording a device's screen until stopRecording: its mirror in Device Hub, since a real iPhone's screen
@@ -321,16 +347,16 @@ final class Store: ObservableObject {
             return
         }
         recording[device.id] = .starting
-        let before = MirrorRecorder.deviceHubWindowIDs()
+        let before = services.deviceHubWindows()
         guard mirror(device) else {
             recording[device.id] = nil
             return
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("devicesquad-\(UUID().uuidString).mp4")
-        let recorder = MirrorRecorder(url: url)
+        let recorder: MirrorRecording
         do {
             // The mirror window is titled with the device's own name ("Big Phone – iOS 27.2.1"), not a nickname.
-            try await recorder.start(window: MirrorRecorder.window(of: device.name, before: before))
+            recorder = try await services.record(device.name, before, url)
         } catch {
             recording[device.id] = nil
             outcome = Outcome(error: error.localizedDescription)
@@ -344,8 +370,7 @@ final class Store: ObservableObject {
 
     /// Stops a recording and saves it where macOS saves screenshots, then opens it if showFiles.
     func stopRecording(_ device: Device) async {
-        guard #available(macOS 15.0, *), case .recording(let since) = recording[device.id],
-              let recorder = recorders[device.id] as? MirrorRecorder else { return }
+        guard case .recording(let since) = recording[device.id], let recorder = recorders[device.id] else { return }
         recording[device.id] = .saving
         defer {
             recording[device.id] = nil
@@ -353,10 +378,11 @@ final class Store: ObservableObject {
         }
         do {
             try await recorder.stop()
-            let saved = URL(fileURLWithPath: Self.capturePath(for: title(device), at: since, ext: "mp4"))
+            let saved = URL(fileURLWithPath: Self.capturePath(for: title(device), at: since, ext: "mp4",
+                                                              in: folder ?? Self.captureFolder()))
             try FileManager.default.moveItem(at: recorder.url, to: saved)
             outcome = Outcome(path: saved.path)
-            if showFiles { NSWorkspace.shared.open(saved) }
+            if showFiles { _ = services.open(saved) }
         } catch {
             outcome = Outcome(error: "\(title(device))'s recording didn't save: \(error.localizedDescription)")
         }
@@ -369,18 +395,31 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Records the mirror window in Device Hub with ScreenCaptureKit: the real Services.record.
+    nonisolated static func recordMirror(of deviceName: String, before: [CGWindowID],
+                                         to url: URL) async throws -> MirrorRecording {
+        guard #available(macOS 15.0, *) else { throw CocoaError(.featureUnsupported) }
+        let recorder = MirrorRecorder(url: url)
+        try await recorder.start(window: MirrorRecorder.window(of: deviceName, before: before))
+        return recorder
+    }
+
     nonisolated static func mirrorURL(for device: Device) -> URL? { URL(string: "devices://device/open?id=\(device.id)") }
 
-    /// "<Name> 2026-12-01 at 13.04.05.<ext>" where macOS saves screenshots: its screencapture location when set, else
-    /// the Desktop. Screenshots and recordings both go there.
-    nonisolated static func capturePath(for name: String, at date: Date = Date(), ext: String) -> String {
-        let setting = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location")
-            .map { NSString(string: $0).expandingTildeInPath }
+    /// "<folder>/<Name> 2026-12-01 at 13.04.05.<ext>". Screenshots and recordings both go there.
+    nonisolated static func capturePath(for name: String, at date: Date = Date(), ext: String,
+                                        in folder: String) -> String {
+        folder + "/" + captureName(for: name, at: date, ext: ext)
+    }
+
+    /// Where macOS saves screenshots: its screencapture location when that's set and is a folder, else the Desktop.
+    nonisolated static func captureFolder(
+        setting: String? = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location")
+    ) -> String {
         var isDirectory: ObjCBool = false
-        let folder = setting.flatMap {
+        return setting.map { NSString(string: $0).expandingTildeInPath }.flatMap {
             FileManager.default.fileExists(atPath: $0, isDirectory: &isDirectory) && isDirectory.boolValue ? $0 : nil
         } ?? NSString(string: "~/Desktop").expandingTildeInPath
-        return folder + "/" + captureName(for: name, at: date, ext: ext)
     }
 
     nonisolated static func captureName(for name: String, at date: Date, ext: String) -> String {
