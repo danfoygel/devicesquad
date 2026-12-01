@@ -1,0 +1,243 @@
+import AppKit
+import Foundation
+
+/// Everything the menu shows, filled in as it comes: the devices as last listed (saved, so the menu shows them the
+/// moment it opens), then devicectl's list now (a fraction of a second), then whether each one that's here is locked
+/// (a few seconds). The list is also asked every few minutes in the background, so "last seen" counts the times the
+/// menu wasn't open.
+@MainActor
+final class Store: ObservableObject {
+    @Published private(set) var devices: [Device] = []
+    /// Whether `devices` is devicectl's answer from this refresh, not the saved list from before.
+    @Published private(set) var listed = false
+    /// Whether each device's screen is locked, by id: asked of each one that's here.
+    @Published private(set) var locked: [String: Bool] = [:]
+    @Published private(set) var checkingLocks = false
+    @Published private(set) var refreshing = false
+    @Published private(set) var refreshed: Date?
+    @Published private(set) var problem: String?
+    /// When this app last saw each device on the network, by id.
+    @Published private(set) var lastHere: [String: Date] = [:]
+    /// The owner's own names for devices, and the devices they've hidden, by id.
+    @Published private(set) var nicknames: [String: String] = [:]
+    @Published private(set) var hidden: Set<String> = []
+    @Published var showHidden = false
+    @Published private(set) var shooting: Set<String> = []
+    /// The devices whose mirror is being recorded, by id.
+    @Published private(set) var recording: [String: Recording] = [:]
+    private var recorders: [String: AnyObject] = [:]
+    /// The last screenshot's, recording's or mirror's outcome: where the file was saved, or why it failed.
+    @Published private(set) var outcome: (device: String, path: String?, error: String?)?
+
+    enum Recording: Equatable {
+        case starting
+        case recording(since: Date)
+        case saving
+    }
+
+    /// The store the app made, for quitting: a recording going is saved first (AppDelegate).
+    static weak var current: Store?
+
+    static let pollEvery: UInt64 = 300
+    private let defaults: UserDefaults
+    private var polling = false
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        devices = load([Device].self, "devices") ?? []
+        lastHere = load([String: Date].self, "lastHere") ?? [:]
+        nicknames = load([String: String].self, "nicknames") ?? [:]
+        hidden = Set(load([String].self, "hidden") ?? [])
+        Self.current = self
+    }
+
+    /// The devices the menu shows: the hidden ones too when the owner asks to see them.
+    var shown: [Device] {
+        devices.filter { showHidden || !hidden.contains($0.id) }
+            .sorted { title($0).localizedCaseInsensitiveCompare(title($1)) == .orderedAscending }
+    }
+
+    func title(_ device: Device) -> String { nicknames[device.id] ?? device.name }
+
+    /// When it was last on the network: now when it's here; else the later of when CoreDevice last connected to it
+    /// and when this app last saw it here.
+    func seen(_ device: Device, now: Date = Date()) -> Date? {
+        if device.here && listed { return now }
+        return [device.lastConnection, lastHere[device.id]].compactMap { $0 }.max()
+    }
+
+    /// Asks every few minutes, the list only (it wakes no device), for "last seen".
+    func startPolling() {
+        guard !polling else { return }
+        polling = true
+        Task {
+            while true {
+                try? await Task.sleep(nanoseconds: Self.pollEvery * 1_000_000_000)
+                if !refreshing, case .success(let found) = await DeviceCtl.list() { take(found) }
+            }
+        }
+    }
+
+    /// force: even when the last answer is only seconds old (the refresh button); otherwise opening the menu again
+    /// right away keeps what it has.
+    func refresh(force: Bool = false) async {
+        guard !refreshing else { return }
+        if !force, let refreshed, Date().timeIntervalSince(refreshed) < 5 { return }
+        refreshing = true
+        checkingLocks = true
+        listed = false
+        defer { refreshing = false; checkingLocks = false }
+        switch await DeviceCtl.list() {
+        case .failure(let error):
+            problem = "devicectl couldn't list the devices: \(error.reason)"
+            return
+        case .success(let found):
+            problem = nil
+            take(found)
+            listed = true
+        }
+        locked = [:]
+        let here = devices.filter(\.here)
+        await withTaskGroup(of: (String, Bool?).self) { group in
+            for device in here {
+                group.addTask { (device.id, await DeviceCtl.locked(udid: device.udid)) }
+            }
+            for await (id, value) in group {
+                if let value { locked[id] = value }
+            }
+        }
+        refreshed = Date()
+    }
+
+    /// A listing: the devices now, and when each one that's here was seen.
+    private func take(_ found: [Device]) {
+        devices = found
+        for device in found where device.here { lastHere[device.id] = Date() }
+        save(found, "devices")
+        save(lastHere, "lastHere")
+    }
+
+    func rename(_ device: Device, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        nicknames[device.id] = name.isEmpty || name == device.name ? nil : name
+        save(nicknames, "nicknames")
+    }
+
+    func setHidden(_ device: Device, _ hide: Bool) {
+        if hide { hidden.insert(device.id) } else { hidden.remove(device.id) }
+        save(Array(hidden), "hidden")
+    }
+
+    /// A screenshot of a device's screen, saved where macOS saves screenshots, then opened.
+    func screenshot(_ device: Device) async {
+        guard !shooting.contains(device.id) else { return }
+        shooting.insert(device.id)
+        defer { shooting.remove(device.id) }
+        let path = Self.capturePath(for: title(device), ext: "png")
+        if let error = await DeviceCtl.screenshot(udid: device.udid, to: path) {
+            outcome = (title(device), nil, "\(title(device))'s screenshot: \(error)")
+            return
+        }
+        outcome = (title(device), path, nil)
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    /// A live view of a device's screen, with Home, Screenshot and Rotate: Xcode's Device Hub opened on it. Whether
+    /// it opened.
+    @discardableResult
+    func mirror(_ device: Device) -> Bool {
+        guard let url = Self.mirrorURL(for: device), NSWorkspace.shared.urlForApplication(toOpen: url) != nil else {
+            outcome = (title(device), nil, "Mirroring needs Xcode's Device Hub, which isn't installed")
+            return false
+        }
+        outcome = nil
+        return NSWorkspace.shared.open(url)
+    }
+
+    /// Starts recording a device's screen until stopRecording: its mirror in Device Hub, since a real iPhone's screen
+    /// can't be recorded directly (devicectl's screen-record and Device Hub's Record Screen are for Simulators).
+    func startRecording(_ device: Device) async {
+        guard recording[device.id] == nil else { return }
+        guard #available(macOS 15.0, *) else {
+            outcome = (title(device), nil, "Recording needs macOS 15 or later")
+            return
+        }
+        recording[device.id] = .starting
+        let before = MirrorRecorder.deviceHubWindowIDs()
+        guard mirror(device) else {
+            recording[device.id] = nil
+            return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("devicesquad-\(UUID().uuidString).mp4")
+        let recorder = MirrorRecorder(url: url)
+        do {
+            // The mirror window is titled with the device's own name ("Big Phone – iOS 27.2.1"), not a nickname.
+            try await recorder.start(window: MirrorRecorder.window(of: device.name, before: before))
+        } catch {
+            recording[device.id] = nil
+            outcome = (title(device), nil, error.localizedDescription)
+            return
+        }
+        recorder.stoppedByItself = { [weak self] _ in Task { await self?.stopRecording(device) } }
+        recorders[device.id] = recorder
+        recording[device.id] = .recording(since: Date())
+        outcome = nil
+    }
+
+    /// Stops a recording and saves it where macOS saves screenshots, then opens it.
+    func stopRecording(_ device: Device) async {
+        guard #available(macOS 15.0, *), case .recording(let since) = recording[device.id],
+              let recorder = recorders[device.id] as? MirrorRecorder else { return }
+        recording[device.id] = .saving
+        defer {
+            recording[device.id] = nil
+            recorders[device.id] = nil
+        }
+        do {
+            try await recorder.stop()
+            let saved = URL(fileURLWithPath: Self.capturePath(for: title(device), at: since, ext: "mp4"))
+            try FileManager.default.moveItem(at: recorder.url, to: saved)
+            outcome = (title(device), saved.path, nil)
+            NSWorkspace.shared.open(saved)
+        } catch {
+            outcome = (title(device), nil, "\(title(device))'s recording didn't save: \(error.localizedDescription)")
+        }
+    }
+
+    /// Saves every recording going (when the app quits).
+    func stopAllRecordings() async {
+        for device in devices where recording[device.id] != nil {
+            await stopRecording(device)
+        }
+    }
+
+    nonisolated static func mirrorURL(for device: Device) -> URL? { URL(string: "devices://device/open?id=\(device.id)") }
+
+    /// "<Name> 2026-12-01 at 13.04.05.<ext>" where macOS saves screenshots: its screencapture location when set, else
+    /// the Desktop. Screenshots and recordings both go there.
+    nonisolated static func capturePath(for name: String, at date: Date = Date(), ext: String) -> String {
+        let setting = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location")
+            .map { NSString(string: $0).expandingTildeInPath }
+        var isDirectory: ObjCBool = false
+        let folder = setting.flatMap {
+            FileManager.default.fileExists(atPath: $0, isDirectory: &isDirectory) && isDirectory.boolValue ? $0 : nil
+        } ?? NSString(string: "~/Desktop").expandingTildeInPath
+        return folder + "/" + captureName(for: name, at: date, ext: ext)
+    }
+
+    nonisolated static func captureName(for name: String, at date: Date, ext: String) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        return "\(safe) \(format.string(from: date)).\(ext)"
+    }
+
+    private func load<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+
+    private func save<T: Encodable>(_ value: T, _ key: String) {
+        if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }
+    }
+}

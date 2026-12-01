@@ -1,0 +1,101 @@
+import XCTest
+@testable import DeviceSquad
+
+final class DeviceSquadTests: XCTestCase {
+    /// `devicectl list devices --json-output` trimmed to what DeviceSquad reads: a phone on the Wi-Fi, an iPad on a
+    /// cable, a phone that's away, and a watch and a Simulator, which the menu leaves out.
+    private let listing = """
+    {"result": {"devices": [
+      {"identifier": "AAAA-1", "deviceProperties": {"name": "Blue Phone"},
+       "hardwareProperties": {"udid": "00008150-A", "reality": "physical", "deviceType": "iPhone", "marketingName": "iPhone 17"},
+       "connectionProperties": {"tunnelState": "disconnected", "transportType": "localNetwork",
+                                "lastConnectionDate": "2026-12-01T20:42:00.000Z"}},
+      {"identifier": "CCCC-3", "deviceProperties": {"name": "iPad"},
+       "hardwareProperties": {"udid": "00008110-C", "reality": "physical", "deviceType": "iPad"},
+       "connectionProperties": {"tunnelState": "connected", "transportType": "wired"}},
+      {"identifier": "BBBB-2", "deviceProperties": {"name": "Sam’s phone"},
+       "hardwareProperties": {"udid": "00008130-B", "reality": "physical", "deviceType": "iPhone"},
+       "connectionProperties": {"tunnelState": "unavailable", "lastConnectionDate": "2026-12-01T14:58:00Z"}},
+      {"identifier": "DDDD-4", "deviceProperties": {"name": "Lee’s Apple Watch"},
+       "hardwareProperties": {"udid": "00008301-D", "reality": "physical", "deviceType": "appleWatch"},
+       "connectionProperties": {"tunnelState": "disconnected"}},
+      {"identifier": "SIM-5", "deviceProperties": {"name": "iPhone 17 Pro"},
+       "hardwareProperties": {"udid": "SIM", "reality": "simulated", "deviceType": "iPhone"},
+       "connectionProperties": {"tunnelState": "connected"}}
+    ]}}
+    """
+
+    private func devices() throws -> [Device] {
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(listing.utf8)) as? [String: Any])
+        return DeviceCtl.parseList(json)
+    }
+
+    func testListsPairedPhonesAndIPadsOnly() throws {
+        let found = try devices()
+        XCTAssertEqual(found.map(\.name), ["Blue Phone", "iPad", "Sam’s phone"])   // by name
+        let (phone, pad, away) = (found[0], found[1], found[2])
+        XCTAssertEqual([phone.here, phone.cable], [true, false])
+        XCTAssertEqual([pad.here, pad.cable], [true, true])
+        XCTAssertEqual([away.here, away.cable], [false, false])
+        XCTAssertEqual(phone.id, "AAAA-1")
+        XCTAssertEqual(phone.udid, "00008150-A")
+        XCTAssertEqual(phone.model, "iPhone 17")
+        XCTAssertEqual(phone.lastConnection?.timeIntervalSince1970, 1796157720)
+        XCTAssertEqual(away.lastConnection?.timeIntervalSince1970, 1796137080)   // without fractional seconds
+        XCTAssertNil(pad.lastConnection)
+    }
+
+    func testFailureReasons() {
+        XCTAssertEqual(DeviceError(code: 1, output: "ERROR: The device is locked (10003)").reason, "it's locked: unlock it")
+        XCTAssertEqual(DeviceError(code: 1, output: "error: Operation timed out").reason,
+                       "it's not answering: wake it, same Wi-Fi, or a cable")
+        XCTAssertEqual(DeviceError(code: 72, output: "xcrun: error: unable to find utility \"devicectl\"").reason,
+                       "devicectl isn't available: install Xcode")
+        XCTAssertEqual(DeviceError(code: 1, output: "something\nERROR: Bad thing happened\nmore").reason,
+                       "ERROR: Bad thing happened")
+    }
+
+    func testSeenText() {
+        let now = Date()
+        XCTAssertEqual(Format.seen(now, here: true, now: now), "Now")
+        XCTAssertEqual(Format.seen(now.addingTimeInterval(-20), here: false, now: now), "Just now")
+        XCTAssertEqual(Format.seen(now.addingTimeInterval(-(12 * 60 + 5)), here: false, now: now), "12m ago")
+        XCTAssertEqual(Format.seen(now.addingTimeInterval(-(3 * 3600 + 60)), here: false, now: now), "3h ago")
+        let old = now.addingTimeInterval(-10 * 86400)
+        XCTAssertEqual(Format.seen(old, here: false, now: now), Format.day.string(from: old))
+    }
+
+    func testScreenshotAndRecordingNames() throws {
+        let date = try XCTUnwrap(DateComponents(calendar: .current, year: 2026, month: 12, day: 1, hour: 13, minute: 4,
+                                                second: 5).date)
+        XCTAssertEqual(Store.captureName(for: "Sam’s phone", at: date, ext: "png"), "Sam’s phone 2026-12-01 at 13.04.05.png")
+        XCTAssertEqual(Store.captureName(for: "Sam’s phone", at: date, ext: "mp4"), "Sam’s phone 2026-12-01 at 13.04.05.mp4")
+        XCTAssertEqual(Store.captureName(for: "a/b:c", at: date, ext: "png"), "a-b-c 2026-12-01 at 13.04.05.png")
+        XCTAssertEqual(Store.mirrorURL(for: try devices()[0])?.absoluteString, "devices://device/open?id=AAAA-1")
+    }
+
+    @MainActor
+    func testNicknamesHidingAndLastSeenAreKept() throws {
+        let suite = "devicesquad-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (phone, _, away) = try { let d = try devices(); return (d[0], d[1], d[2]) }()
+
+        let store = Store(defaults: defaults)
+        store.rename(phone, to: "  Lee ")
+        store.rename(away, to: "Sam’s phone")   // its own name: no nickname
+        store.setHidden(away, true)
+        XCTAssertEqual(store.title(phone), "Lee")
+        XCTAssertNil(store.nicknames[away.id])
+        XCTAssertEqual(store.hidden, [away.id])
+
+        let again = Store(defaults: defaults)       // what the next launch reads
+        XCTAssertEqual(again.title(phone), "Lee")
+        XCTAssertEqual(again.hidden, [away.id])
+        again.rename(phone, to: "")
+        XCTAssertEqual(again.title(phone), "Blue Phone")
+
+        // Away, and not listed this time: the later of CoreDevice's last connection and none of our own sightings.
+        XCTAssertEqual(again.seen(away), away.lastConnection)
+    }
+}

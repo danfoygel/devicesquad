@@ -1,0 +1,145 @@
+import Foundation
+
+/// An iPhone or iPad paired with this Mac, as `devicectl list devices` describes it (the same list Xcode's Device Hub
+/// shows). Listing asks the devices nothing, so it takes a fraction of a second.
+struct Device: Codable, Hashable, Identifiable {
+    /// CoreDevice's identifier: Device Hub opens a device by it.
+    let id: String
+    /// What devicectl's device commands take.
+    let udid: String
+    /// The device's own name ("Sam's phone").
+    let name: String
+    /// "iPhone 17".
+    let model: String?
+    /// On the network or a cable now.
+    let here: Bool
+    /// On a cable to this Mac, not the Wi-Fi.
+    let cable: Bool
+    /// When CoreDevice last connected to it.
+    let lastConnection: Date?
+}
+
+/// devicectl, from Xcode: `xcrun devicectl …` with its JSON output.
+enum DeviceCtl {
+    /// The kinds of device the menu lists: watches and TVs answer few of its questions.
+    static let kinds: Set<String> = ["iPhone", "iPad"]
+
+    /// The paired iPhones and iPads, by name; or why devicectl couldn't say.
+    static func list() async -> Result<[Device], DeviceError> {
+        let (code, out, json) = await run(["list", "devices"], timeout: 60)
+        guard code == 0, let json else { return .failure(DeviceError(code: code, output: out)) }
+        return .success(parseList(json))
+    }
+
+    static func parseList(_ json: [String: Any]) -> [Device] {
+        let devices = ((json["result"] as? [String: Any])?["devices"] as? [[String: Any]]) ?? []
+        return devices.compactMap { d -> Device? in
+            let hardware = d["hardwareProperties"] as? [String: Any] ?? [:]
+            let connection = d["connectionProperties"] as? [String: Any] ?? [:]
+            let properties = d["deviceProperties"] as? [String: Any] ?? [:]
+            guard hardware["reality"] as? String == "physical",
+                  let kind = hardware["deviceType"] as? String, kinds.contains(kind),
+                  let udid = hardware["udid"] as? String,
+                  let id = d["identifier"] as? String else { return nil }
+            let state = connection["tunnelState"] as? String
+            return Device(id: id, udid: udid, name: properties["name"] as? String ?? kind,
+                          model: hardware["marketingName"] as? String,
+                          here: state == "connected" || state == "disconnected",
+                          cable: connection["transportType"] as? String == "wired",
+                          lastConnection: date(connection["lastConnectionDate"] as? String))
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// devicectl's "2026-12-01T20:42:00.000Z".
+    static func date(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    }
+
+    /// Whether a device's screen is locked now (it would need its passcode); nil when it doesn't answer. Asked twice
+    /// if need be: the first ask after the device's tunnel has been idle often fails while the tunnel comes up.
+    static func locked(udid: String) async -> Bool? {
+        for _ in 0..<2 {
+            let (code, _, json) = await run(["device", "info", "lockState", "--device", udid, "--timeout", "20"],
+                                            timeout: 40)
+            if code == 0, let value = (json?["result"] as? [String: Any])?["passcodeRequired"] as? Bool {
+                return value
+            }
+        }
+        return nil
+    }
+
+    /// A screenshot of a device's screen, saved at path; nil when it worked, else why not.
+    static func screenshot(udid: String, to path: String) async -> String? {
+        let (code, out, _) = await run(["device", "capture", "screenshot", "--device", udid, "--destination", path,
+                                        "--timeout", "60"], timeout: 120)
+        if code == 0 && FileManager.default.fileExists(atPath: path) { return nil }
+        return DeviceError(code: code, output: out).reason
+    }
+
+    /// devicectl with --json-output: (exit status, its output, the JSON or nil).
+    static func run(_ args: [String], timeout: TimeInterval) async -> (Int32, String, [String: Any]?) {
+        let path = FileManager.default.temporaryDirectory
+            .appendingPathComponent("devicesquad-\(UUID().uuidString).json").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (code, out) = await Shell.run("/usr/bin/xcrun", ["devicectl"] + args + ["--json-output", path],
+                                          timeout: timeout)
+        let json = FileManager.default.contents(atPath: path)
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return (code, out, json)
+    }
+}
+
+/// A devicectl run that failed, and why, in a few words.
+struct DeviceError: Error, Equatable {
+    let code: Int32
+    let output: String
+
+    var reason: String {
+        let text = output
+        func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        if code == -1 || code == 127 || has("unable to find utility|xcrun: error") {
+            return "devicectl isn't available: install Xcode"
+        }
+        if has("locked|10003") { return "it's locked: unlock it" }
+        if has("4016|unavailable|not (be )?found|no device|timed out|timeout") {
+            return "it's not answering: wake it, same Wi-Fi, or a cable"
+        }
+        if has("reset by peer|interrupted|NWError|tunnel") { return "the connection dropped: try again" }
+        let lines = text.split(separator: "\n").map(String.init)
+        let line = lines.first { $0.range(of: "error|failed", options: [.regularExpression, .caseInsensitive]) != nil }
+            ?? lines.last ?? "exit \(code)"
+        return String(line.trimmingCharacters(in: .whitespaces).prefix(120))
+    }
+}
+
+enum Shell {
+    /// Runs a command off the main thread, killed after timeout: (exit status, stdout and stderr).
+    static func run(_ path: String, _ args: [String], timeout: TimeInterval) async -> (Int32, String) {
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .utility).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: path)
+                process.arguments = args
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                process.standardError = pipe
+                process.standardInput = FileHandle.nullDevice
+                do { try process.run() } catch {
+                    done.resume(returning: (-1, error.localizedDescription))
+                    return
+                }
+                let kill = DispatchWorkItem { if process.isRunning { process.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
+                // Read before waiting, so a big output can't fill the pipe and stall the process.
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                kill.cancel()
+                done.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+            }
+        }
+    }
+}

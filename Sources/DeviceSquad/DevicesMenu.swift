@@ -1,0 +1,310 @@
+import AppKit
+import SwiftUI
+
+/// The menubar window: every paired iPhone and iPad at once, then, as the answers come, whether it's on the network
+/// (the dot), whether its screen is locked (a lock), when it was last seen, and for each one that's here a live mirror
+/// of its screen, a recording of that mirror, or a screenshot. Right-click a device to rename or hide it. It asks again each time it opens.
+struct DevicesMenu: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            if let problem = store.problem {
+                Text(problem)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+            }
+            if store.shown.isEmpty {
+                Text(emptyText)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(14)
+            } else {
+                table.padding(.horizontal, 14).padding(.vertical, 10)
+            }
+            if let outcome = store.outcome {
+                OutcomeLine(path: outcome.path, error: outcome.error)
+                    .padding(.horizontal, 14).padding(.bottom, 10)
+            }
+            Divider()
+            footer
+        }
+        .frame(width: 600)
+        .task { await store.refresh() }  // the first opening, before the watcher below is in its window
+        .background(MenuOpened { Task { await store.refresh() } })
+        .background(WindowAnchor())
+    }
+
+    private var emptyText: String {
+        if store.refreshing && store.devices.isEmpty { return "Looking for devices…" }
+        if !store.devices.isEmpty { return "Every device is hidden." }
+        return "No iPhone or iPad is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub)."
+    }
+
+    private var header: some View {
+        HStack {
+            Text("Devices").font(.headline)
+            Spacer()
+            if store.refreshing {
+                ProgressView().controlSize(.small)
+            } else if store.refreshed != nil {
+                Text("Updated \(Format.ago(store.refreshed))").font(.caption).foregroundStyle(.secondary)
+            }
+            Button {
+                Task { await store.refresh(force: true) }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .disabled(store.refreshing)
+            .help("Ask the devices again (it asks each time the menu opens)")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    private var table: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                GridRow {
+                    Text("Device")
+                    Text("Last seen")
+                    Text("")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                ForEach(store.shown) { device in
+                    DeviceRow(device: device, now: context.date)
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack {
+            LoginToggle()
+            if !store.hidden.isEmpty {
+                Toggle("Show hidden (\(store.hidden.count))", isOn: $store.showHidden)
+                    .toggleStyle(.checkbox)
+            }
+            Spacer()
+            Button("Quit") { NSApp.terminate(nil) }
+                .keyboardShortcut("q")
+        }
+        .font(.callout)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+}
+
+private struct DeviceRow: View {
+    @EnvironmentObject var store: Store
+    let device: Device
+    let now: Date
+    @State private var renaming = false
+    @State private var newName = ""
+    @FocusState private var nameFocused: Bool
+
+    private var isHidden: Bool { store.hidden.contains(device.id) }
+    private var here: Bool { store.listed && device.here }
+
+    var body: some View {
+        GridRow(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                dot
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if renaming {
+                            TextField(device.name, text: $newName)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.callout)
+                                .frame(width: 150)
+                                .focused($nameFocused)
+                                .onSubmit { store.rename(device, to: newName); renaming = false }
+                                .onExitCommand { renaming = false }
+                        } else {
+                            Text(store.title(device)).font(.callout.weight(.semibold))
+                        }
+                        lock
+                    }
+                    Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize()
+                }
+            }
+            .opacity(isHidden ? 0.5 : 1)
+            Text(store.seen(device, now: now).map { Format.seen($0, here: here, now: now) } ?? "Never")
+                .help(store.seen(device, now: now).map { Format.day.string(from: $0) } ?? "")
+            HStack(spacing: 6) {
+                Button {
+                    store.mirror(device)
+                } label: {
+                    Label("Mirror", systemImage: "rectangle.on.rectangle")
+                }
+                .disabled(!here)
+                .help(here ? "Show \(store.title(device))'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate"
+                           : "\(store.title(device)) isn't on the network")
+                RecordButton(device: device, here: here)
+                ScreenshotButton(device: device, here: here)
+            }
+            .controlSize(.small)
+            .labelStyle(.titleAndIcon)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .font(.callout)
+        .contextMenu {
+            Button("Rename…") {
+                newName = store.title(device)
+                renaming = true
+                DispatchQueue.main.async { nameFocused = true }
+            }
+            if store.nicknames[device.id] != nil {
+                Button("Use “\(device.name)”") { store.rename(device, to: "") }
+            }
+            Button(isHidden ? "Show in the list" : "Hide") { store.setHidden(device, !isHidden) }
+        }
+    }
+
+    /// The model, and the device's own name when the owner has given it another.
+    private var caption: String {
+        let parts = [device.model, store.nicknames[device.id] != nil ? device.name : nil].compactMap { $0 }
+        return parts.isEmpty ? " " : parts.joined(separator: " · ")
+    }
+
+    /// Green when it's on the network (this Mac's Wi-Fi or a cable), grey when not, a hollow ring until devicectl has
+    /// answered.
+    private var dot: some View {
+        Group {
+            if store.listed {
+                Circle().fill(device.here ? Color.green : Color.secondary.opacity(0.4))
+            } else {
+                Circle().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 1)
+            }
+        }
+        .frame(width: 7, height: 7)
+        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+        .help(!store.listed ? "Looking…" : device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi"
+              : "Not on the network")
+    }
+
+    /// A lock when its screen is locked; a spinner while that's being asked of a device that's here.
+    @ViewBuilder private var lock: some View {
+        if store.locked[device.id] == true {
+            Image(systemName: "lock.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help("Screen locked")
+        } else if store.checkingLocks && (!store.listed || device.here) && store.locked[device.id] == nil {
+            ProgressView()
+                .controlSize(.mini)
+                .scaleEffect(0.7)
+                .frame(width: 10, height: 10)
+                .help("Asking whether it's locked")
+        }
+    }
+}
+
+/// Record, then Stop with how long it's been going: records the device's mirror window in Device Hub.
+private struct RecordButton: View {
+    @EnvironmentObject var store: Store
+    let device: Device
+    let here: Bool
+
+    var body: some View {
+        let state = store.recording[device.id]
+        Button {
+            Task {
+                if case .recording = state {
+                    await store.stopRecording(device)
+                } else {
+                    await store.startRecording(device)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                switch state {
+                case .recording(let since)?:
+                    Image(systemName: "stop.circle.fill").foregroundStyle(.red)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text("Stop \(Self.clock(context.date.timeIntervalSince(since)))").monospacedDigit()
+                    }
+                case .starting?, .saving?:
+                    ProgressView().controlSize(.mini)
+                    Text(state == .starting ? "Starting" : "Saving")
+                case nil:
+                    Image(systemName: "record.circle")
+                    Text("Record")
+                }
+            }
+        }
+        .disabled(state == .starting || state == .saving || (state == nil && !here))
+        .help(help(state))
+    }
+
+    private func help(_ state: Store.Recording?) -> String {
+        switch state {
+        case .recording?: return "Stop and save the recording where macOS saves screenshots, then open it"
+        case nil where !here: return "\(store.title(device)) isn't on the network"
+        default: return "Record \(store.title(device))'s screen: its mirror in Xcode's Device Hub, until you stop it (DeviceSquad needs the Screen Recording permission)"
+        }
+    }
+
+    /// "0:07", "12:30".
+    static func clock(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds))
+        return "\(s / 60):" + String(format: "%02d", s % 60)
+    }
+}
+
+private struct ScreenshotButton: View {
+    @EnvironmentObject var store: Store
+    let device: Device
+    let here: Bool
+
+    var body: some View {
+        let busy = store.shooting.contains(device.id)
+        Button {
+            Task { await store.screenshot(device) }
+        } label: {
+            HStack(spacing: 4) {
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "camera")
+                }
+                Text("Screenshot")
+            }
+        }
+        .disabled(busy || !here)
+        .help(here ? "Take a screenshot of \(store.title(device))'s screen and open it (saved where macOS saves screenshots)"
+                   : "\(store.title(device)) isn't on the network")
+    }
+}
+
+/// Where the last screenshot went, or why the last screenshot or mirror didn't work.
+private struct OutcomeLine: View {
+    let path: String?
+    let error: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: error == nil ? "camera" : "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(error == nil ? Color.secondary : Color.orange)
+            if let path {
+                Text("Saved \(URL(fileURLWithPath: path).lastPathComponent)").font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            } else {
+                Text(error ?? "").font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}

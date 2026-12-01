@@ -1,0 +1,219 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+@main
+struct DeviceSquad: App {
+    @StateObject private var store = Store()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    var body: some Scene {
+        MenuBarExtra {
+            DevicesMenu()
+                .environmentObject(store)
+        } label: {
+            MenuLabel()
+                .environmentObject(store)
+                .task {
+                    if let dir = Snapshot.directory {
+                        await Snapshot.run(store: store, to: dir)
+                    } else {
+                        store.startPolling()
+                    }
+                }
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+/// The menubar icon: an iPhone, with a red dot while a device's screen is being recorded.
+struct MenuLabel: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        let recording = !store.recording.isEmpty
+        Image(nsImage: MenuIcon.image(recording: recording))
+            .help(recording ? "DeviceSquad: recording a device's screen" : "DeviceSquad: your iPhones and iPads")
+    }
+}
+
+/// The menubar draws a template image in its own colour, which would turn the dot grey too, so with the dot the image
+/// isn't a template: it draws the iPhone in the menubar's colour itself, each time the menubar draws it.
+enum MenuIcon {
+    static func image(recording: Bool) -> NSImage {
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        guard let symbol = NSImage(systemSymbolName: "iphone", accessibilityDescription: "DeviceSquad")?
+            .withSymbolConfiguration(config) else { return NSImage() }
+        guard recording else {
+            symbol.isTemplate = true
+            return symbol
+        }
+        let size = symbol.size
+        let image = NSImage(size: size, flipped: false) { rect in
+            guard let cg = NSGraphicsContext.current?.cgContext else { return false }
+            // In a layer of its own, so tinting the iPhone and cutting round the dot touch only the icon.
+            cg.beginTransparencyLayer(auxiliaryInfo: nil)
+            symbol.draw(in: rect)
+            // The menubar's light or dark follows the wallpaper, not the app, so the colour is the status item's.
+            MainActor.assumeIsolated {
+                let appearance = statusItemButton()?.effectiveAppearance ?? NSAppearance.currentDrawing()
+                appearance.performAsCurrentDrawingAppearance { NSColor.labelColor.set() }
+            }
+            rect.fill(using: .sourceAtop)
+            let d = (size.height * 0.4).rounded()
+            let spot = NSRect(x: rect.maxX - d, y: rect.maxY - d, width: d, height: d)
+            cg.setBlendMode(.clear)
+            NSBezierPath(ovalIn: spot.insetBy(dx: -1.25, dy: -1.25)).fill()
+            cg.setBlendMode(.normal)
+            NSColor.systemRed.set()
+            NSBezierPath(ovalIn: spot).fill()
+            cg.endTransparencyLayer()
+            return true
+        }
+        image.cacheMode = .never  // redrawn in the menubar's current colour when it switches between light and dark
+        image.accessibilityDescription = "DeviceSquad: recording"
+        return image
+    }
+}
+
+/// The app's button in the menubar.
+@MainActor
+func statusItemButton() -> NSButton? {
+    func button(in view: NSView?) -> NSButton? {
+        guard let view else { return nil }
+        if let found = view as? NSButton { return found }
+        return view.subviews.lazy.compactMap { button(in: $0) }.first
+    }
+    let item = NSApp.windows.first { String(describing: type(of: $0)).contains("StatusBar") }
+    return button(in: item?.contentView)
+}
+
+/// Saves a recording going before the app quits.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let store = Store.current, !store.recording.isEmpty else { return .terminateNow }
+        Task { @MainActor in
+            await store.stopAllRecordings()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
+enum Format {
+    static let time: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return f
+    }()
+    static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d, h:mm a"
+        return f
+    }()
+
+    static func ago(_ date: Date?) -> String {
+        guard let date else { return "never" }
+        let seconds = Int(Date().timeIntervalSince(date))
+        return seconds < 60 ? "just now" : "\(seconds / 60)m ago"
+    }
+
+    /// When a device was last on the network: "Now", "12m ago", "3h ago", "Yesterday 7:06 PM", "Nov 28, 7:06 PM".
+    static func seen(_ date: Date, here: Bool, now: Date = Date()) -> String {
+        if here { return "Now" }
+        let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
+        if minutes < 1 { return "Just now" }
+        if minutes < 60 { return "\(minutes)m ago" }
+        if minutes < 12 * 60 { return "\(minutes / 60)h ago" }
+        if Calendar.current.isDateInToday(date) { return "Today " + time.string(from: date) }
+        if Calendar.current.isDateInYesterday(date) { return "Yesterday " + time.string(from: date) }
+        return day.string(from: date)
+    }
+}
+
+struct LoginToggle: View {
+    @State private var on = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        Toggle("Open at login", isOn: $on)
+            .toggleStyle(.checkbox)
+            .onChange(of: on) { want in
+                do {
+                    if want { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                } catch {
+                    on = SMAppService.mainApp.status == .enabled
+                }
+            }
+    }
+}
+
+/// Calls back each time the menubar window it's in opens (shows and becomes key), so the menu can ask again.
+struct MenuOpened: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> Watcher { Watcher(action: action) }
+    func updateNSView(_ nsView: Watcher, context: Context) { nsView.action = action }
+
+    final class Watcher: NSView {
+        var action: () -> Void
+        private var observer: NSObjectProtocol?
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observer.map(NotificationCenter.default.removeObserver)
+            observer = nil
+            guard let window else { return }
+            observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
+                                                              object: window, queue: .main) { [weak self] _ in
+                self?.action()
+            }
+        }
+
+        deinit { observer.map(NotificationCenter.default.removeObserver) }
+    }
+}
+
+/// Keeps the menubar window hanging from the menubar while its content changes height. MenuBarExtra's `.window`
+/// style resizes the window the AppKit way, bottom edge fixed, so its top would drift; this puts the top back where it
+/// was when the window opened after every resize.
+struct WindowAnchor: NSViewRepresentable {
+    func makeNSView(context: Context) -> AnchorView { AnchorView() }
+    func updateNSView(_ nsView: AnchorView, context: Context) {}
+
+    final class AnchorView: NSView {
+        private var top: CGFloat?
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            top = nil
+            guard let window else { return }
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window,
+                                                queue: .main) { [weak self] _ in
+                self?.top = window.frame.maxY
+            })
+            observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window,
+                                                queue: .main) { [weak self] _ in
+                self?.top = window.occlusionState.contains(.visible) ? window.frame.maxY : nil
+            })
+            observers.append(center.addObserver(forName: NSWindow.didResizeNotification, object: window,
+                                                queue: .main) { [weak self] _ in
+                guard let self, window.isVisible, let top = self.top, abs(window.frame.maxY - top) > 0.5 else { return }
+                window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
+            })
+        }
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+    }
+}
