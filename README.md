@@ -10,7 +10,9 @@ For each device:
 - **A lock** by its name when its screen is locked.
 - **Last seen**: "Now" when it's here; otherwise the later of when CoreDevice last connected to it and when DeviceSquad
   last saw it on the network (it lists the devices every 5 minutes in the background: listing wakes no device).
-- **Mirror**: its screen live in Xcode's Device Hub, with Home, Screenshot and Rotate.
+- **Mirror**: its screen live in Xcode's Device Hub, with Home, Screenshot and Rotate. Device Hub shows a device's
+  screen only while it's locked, so Mirror and Record are greyed out while it's unlocked (they stay on when it
+  hasn't said whether it's locked).
 - **Record**, then **Stop** (with how long it's been going): a video of its screen, saved as `<Name> <date> at
   <time>.mp4` next to the screenshots, then opened. A real iPhone's screen can't be recorded directly (`devicectl`'s
   screen-record and Device Hub's Record Screen are for Simulators only), so it opens the device's mirror in Device
