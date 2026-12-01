@@ -63,9 +63,9 @@ Privacy & Security › Screen & System Audio Recording and turn it on again.
   first screenshot asks for access to that folder.
 - The list appears the moment you open the menu, then updates in a second or two. DeviceSquad also checks quietly
   every 5 minutes so "last seen" stays accurate. Checking never wakes a device.
-- Hidden devices come back with **Show hidden** at the bottom of the menu.
+- Hiding a device only takes it out of the menu: it stays paired with your Mac, and nothing changes on the device.
+  To get it back, tick **Show hidden** at the bottom of the menu, then right-click it and choose **Show in the list**.
 - Apple Watches, Apple TVs and Simulators aren't listed.
-- Battery level isn't shown: Apple's tools don't report it.
 
 ## For developers
 
