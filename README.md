@@ -1,59 +1,101 @@
 # DeviceSquad
 
-A macOS menubar app (13 or later) over the iPhones and iPads paired with this Mac: the same devices Xcode's Device Hub
-shows, from `xcrun devicectl`. Nothing to set up: pair a device with Xcode once, and it's in the menu.
+**All your iPhones and iPads, one click away in the menubar.**
 
-For each device:
+If you build iOS apps, you probably have a pile of test devices: your own phone, an older iPhone for testing, an iPad,
+a beta device. DeviceSquad answers the questions you keep picking them up to check: *which ones are around? Which ones
+are locked? When did I last see that old iPad?* And it lets you grab a screenshot or a screen recording from any of
+them without touching the device, AirDropping files or opening Xcode's windows yourself.
 
-- **The dot**: green when it's on the network (this Mac's Wi-Fi, or a cable: the dot's tooltip says which), grey when
-  not.
-- **A lock** by its name when its screen is locked.
-- **Last seen**: "Now" when it's here; otherwise the later of when CoreDevice last connected to it and when DeviceSquad
-  last saw it on the network (it lists the devices every 5 minutes in the background: listing wakes no device).
-- **Mirror**: its screen live in Xcode's Device Hub, with Home, Screenshot and Rotate. Device Hub shows a device's
-  screen only while it's locked, so Mirror and Record are greyed out while it's unlocked (they stay on when it
-  hasn't said whether it's locked).
-- **Record**, then **Stop** (with how long it's been going): a video of its screen, saved as `<Name> <date> at
-  <time>.mp4` next to the screenshots, then opened. A real iPhone's screen can't be recorded directly (`devicectl`'s
-  screen-record and Device Hub's Record Screen are for Simulators only), so it opens the device's mirror in Device
-  Hub and records that window with ScreenCaptureKit. Needs macOS 15 and the Screen Recording permission, which the
-  first Record asks for. The menubar icon gets a red dot while recording, and quitting saves a recording first.
-- **Screenshot**: its screen, saved as `<Name> <date> at <time>.png` where macOS saves screenshots (the Desktop unless
-  you changed it), then opened. The first one asks for access to the Desktop.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.png">
+    <img src="docs/demo.png" width="600" alt="The DeviceSquad menu: five devices, each with when it was last seen and Mirror, Record and Screenshot buttons">
+  </picture>
+</p>
 
-Right-click a device to **rename** it (its own name shows under the new one) or **hide** it; "Show hidden" in the
-footer brings hidden ones back. Watches, TVs and Simulators aren't listed.
+## Why it's useful
 
-The menu shows the devices the moment it opens (as last listed), then fills in: where each one is from `devicectl
-list devices` (a fraction of a second), then the lock state, asked of each device that's here (a few seconds). It asks
-again each time it opens, unless it asked in the last 5 seconds.
+- **See every device at once.** A green dot means it's on your Wi-Fi or plugged in and ready to use. Grey means it's
+  away, with when it was last seen ("3h ago", "Nov 25"), so you know where to look for it.
+- **Know before you reach for it.** A lock by the name means the screen is locked, so you'll need to unlock it before
+  you can test anything. (Mirror and Record are the other way round: they need it locked, and are greyed out while
+  it's unlocked.)
+- **Screenshots in one click.** Click **Screenshot** and the picture is on your Mac right away, opened and saved
+  next to your other screenshots (`Beta iPhone 2026-12-01 at 14.17.41.png`). No AirDrop, no Photos sync.
+- **Screen recordings of real devices.** Click **Record**, use the app on the phone, click **Stop**: you get an
+  `.mp4` on your Mac. Good for bug reports, demos and App Store previews. (Xcode can only record Simulators.)
+- **A live mirror.** Click **Mirror** to see the device's screen on your Mac, with Home, Screenshot and Rotate
+  buttons. Handy for demos, pairing or a screen share. Lock the device first: Xcode's Device Hub only shows a
+  device's screen while it's locked.
+- **Names that make sense.** Right-click a device to rename it ("QA iPhone" instead of "iPhone"), or hide one you
+  don't use.
+- **Nothing to set up.** Any iPhone or iPad you've paired with Xcode is already in the list. No accounts, no app on
+  the phone, no cables required.
+
+<p align="center">
+  <img src="docs/demo-recording.png" width="600" alt="Recording the QA iPhone's screen (Stop 0:43), with a line saying a screenshot of the Beta iPhone was just saved">
+</p>
+
+## Install
+
+You need a Mac with macOS 13 or later and Xcode installed. Then:
 
 ```bash
-./build.sh --install   # builds DeviceSquad.app into ~/Applications and opens it ("Open at login" is in its menu)
+./build.sh --install
+```
+
+This builds DeviceSquad, puts it in `~/Applications` and opens it. Look for the iPhone icon in your menubar. Tick
+**Open at login** in its menu to keep it there.
+
+If a device isn't listed, pair it with Xcode once (Window › Devices and Simulators, or Device Hub). It shows up in
+DeviceSquad from then on.
+
+### Screen recording
+
+Recording needs macOS 15 or later and the Screen Recording permission, which DeviceSquad asks for the first time you
+click **Record**. The menubar icon gets a red dot while a recording is going, and quitting DeviceSquad saves it first.
+
+If Record keeps saying it needs the permission even though it's turned on, remove DeviceSquad in System Settings ›
+Privacy & Security › Screen & System Audio Recording and turn it on again.
+
+## Good to know
+
+- Screenshots and recordings are saved where macOS saves your screenshots (the Desktop, unless you changed it). The
+  first screenshot asks for access to that folder.
+- The list appears the moment you open the menu, then updates in a second or two. DeviceSquad also checks quietly
+  every 5 minutes so "last seen" stays accurate. Checking never wakes a device.
+- Hiding a device only takes it out of the menu: it stays paired with your Mac, and nothing changes on the device.
+  To get it back, tick **Show hidden** at the bottom of the menu, then right-click it and choose **Show in the list**.
+- Apple Watches, Apple TVs and Simulators aren't listed.
+
+## For developers
+
+```bash
+./build.sh            # builds build/DeviceSquad.app
+./build.sh --install  # also installs it into ~/Applications and opens it
 swift test
 ```
 
-Needs Xcode (for `devicectl`, and Device Hub for Mirror and Record). Battery and charging aren't shown: `devicectl`
-doesn't report them.
+`build.sh` signs the app with your Apple Development certificate when you have one, so macOS keeps the Screen
+Recording permission across rebuilds (an ad hoc signature looks like a new app each time).
 
-`build.sh` signs the app with the Mac's Apple Development certificate when there is one, so macOS keeps the Screen
-Recording permission across rebuilds (an ad hoc signature is a new app to it each time). If Record says it needs the
-permission while it's on, remove DeviceSquad in System Settings › Privacy & Security › Screen & System Audio
-Recording and turn it on again.
+To check the layout without clicking, `DeviceSquad.app/Contents/MacOS/DeviceSquad --snapshot <dir>` draws the menu
+with your real devices to `loading.png`, `menu.png`, `menu-dark.png` and `menu-live.png`, then quits. Add `--demo` to
+draw made-up devices instead (`demo.png`, `demo-dark.png`, `demo-recording.png`): that's how the screenshots in
+`docs/` are made.
 
-`DeviceSquad.app/Contents/MacOS/DeviceSquad --snapshot <dir>` draws the menu with the real devices to `loading.png` (the
-moment it opens), `menu.png` and `menu-dark.png`, then opens the real menu for a moment and draws it to
-`menu-live.png`, and quits: a way to check the layout without clicking.
-
-**State**: the last listing, the last-seen times, nicknames and hidden devices, in the app's user defaults
+DeviceSquad keeps its state (the last list, last-seen times, nicknames and hidden devices) in its user defaults
 (`local.devicesquad`).
 
-## How it asks
+### How it works
 
-| What | Command |
+Everything comes from `xcrun devicectl`, the same source as Xcode's Device Hub.
+
+| What | How |
 |---|---|
 | The devices | `xcrun devicectl list devices --json-output <file>`: physical iPhones and iPads; on the network when the tunnel is `connected` or `disconnected` (not `unavailable`), on a cable when the transport is `wired` |
 | Locked | `xcrun devicectl device info lockState --device <udid>`: `passcodeRequired`, asked twice if the first fails while the tunnel comes up |
 | Screenshot | `xcrun devicectl device capture screenshot --device <udid> --destination <path>` |
 | Mirror | opens `devices://device/open?id=<CoreDevice identifier>` (devicectl's `screenViewingURL`), which Device Hub handles |
-| Record | opens the mirror, finds its window (titled with the device's name when the window server says so, else the Device Hub window that opened, else the one the mirror URL brought to the front) and records it with ScreenCaptureKit's `SCRecordingOutput` |
+| Record | a real iPhone's screen can't be recorded directly (`devicectl`'s screen-record and Device Hub's Record Screen are for Simulators only), so it opens the mirror, finds its window (titled with the device's name when the window server says so, else the Device Hub window that opened, else the one the mirror URL brought to the front) and records it with ScreenCaptureKit's `SCRecordingOutput` |

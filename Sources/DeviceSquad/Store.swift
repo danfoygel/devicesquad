@@ -41,6 +41,8 @@ final class Store: ObservableObject {
     static let pollEvery: UInt64 = 300
     private let defaults: UserDefaults
     private var polling = false
+    /// Made-up devices for the README's screenshots (`--snapshot <dir> --demo`): it asks devicectl nothing.
+    private var demo = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -81,7 +83,7 @@ final class Store: ObservableObject {
     /// force: even when the last answer is only seconds old (the refresh button); otherwise opening the menu again
     /// right away keeps what it has.
     func refresh(force: Bool = false) async {
-        guard !refreshing else { return }
+        guard !refreshing, !demo else { return }
         if !force, let refreshed, Date().timeIntervalSince(refreshed) < 5 { return }
         refreshing = true
         checkingLocks = true
@@ -115,6 +117,33 @@ final class Store: ObservableObject {
         for device in found where device.here { lastHere[device.id] = Date() }
         save(found, "devices")
         save(lastHere, "lastHere")
+    }
+
+    /// Shows made-up devices, as if every answer were in, and stops asking devicectl: for the README's screenshots.
+    /// recordingSince: one of them is being recorded, and a screenshot of another was just saved.
+    func showDemo(recordingSince: Date? = nil) {
+        demo = true
+        let now = Date()
+        func device(_ id: String, _ name: String, _ model: String, here: Bool = false, cable: Bool = false,
+                    hoursAgo: Double = 0) -> Device {
+            Device(id: id, udid: id, name: name, model: model, here: here, cable: cable,
+                   lastConnection: now.addingTimeInterval(-hoursAgo * 3600))
+        }
+        devices = [
+            device("1", "iPhone", "iPhone 17 Pro", here: true),
+            device("2", "Design iPad", "iPad Pro 13-inch (M5)", here: true, cable: true),
+            device("3", "Test iPhone SE", "iPhone SE (3rd generation)", hoursAgo: 3),
+            device("4", "Beta iPhone", "iPhone 16", here: true),
+            device("5", "Old iPad", "iPad Air (5th generation)", hoursAgo: 24 * 6),
+        ]
+        nicknames = ["1": "QA iPhone"]
+        locked = ["1": true, "2": true, "4": false]
+        listed = true
+        refreshed = now
+        if let recordingSince {
+            recording = ["1": .recording(since: recordingSince)]
+            outcome = ("Beta iPhone", "/tmp/" + Self.captureName(for: "Beta iPhone", at: now, ext: "png"), nil)
+        }
     }
 
     func rename(_ device: Device, to name: String) {
