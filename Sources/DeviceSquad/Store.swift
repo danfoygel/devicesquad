@@ -26,8 +26,17 @@ final class Store: ObservableObject {
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
     private var recorders: [String: AnyObject] = [:]
-    /// The last screenshot's, recording's or mirror's outcome: where the file was saved, or why it failed.
-    @Published private(set) var outcome: (device: String, path: String?, error: String?)?
+    /// The devices whose clipboard is being copied or pasted, by id.
+    @Published private(set) var clipping: Set<String> = []
+    /// The last screenshot's, recording's, mirror's or clipboard's outcome.
+    @Published private(set) var outcome: Outcome?
+
+    /// Where a file was saved, what was done, or why it failed.
+    struct Outcome {
+        var path: String?
+        var note: String?
+        var error: String?
+    }
 
     enum Recording: Equatable {
         case starting
@@ -135,11 +144,35 @@ final class Store: ObservableObject {
         defer { shooting.remove(device.id) }
         let path = Self.capturePath(for: title(device), ext: "png")
         if let error = await DeviceCtl.screenshot(udid: device.udid, to: path) {
-            outcome = (title(device), nil, "\(title(device))'s screenshot: \(error)")
+            outcome = Outcome(error: "\(title(device))'s screenshot: \(error)")
             return
         }
-        outcome = (title(device), path, nil)
+        outcome = Outcome(path: path)
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    /// Copy: the device's clipboard onto this Mac's. Paste: this Mac's clipboard onto the device's. Every item and type
+    /// goes (text, links, images), replacing what the other side had.
+    func clipboard(_ device: Device, _ direction: DeviceCtl.Clipboard) async {
+        guard !clipping.contains(device.id) else { return }
+        let name = title(device)
+        if direction == .toDevice && (NSPasteboard.general.pasteboardItems ?? []).isEmpty {
+            outcome = Outcome(error: "This Mac's clipboard is empty: copy something first")
+            return
+        }
+        clipping.insert(device.id)
+        defer { clipping.remove(device.id) }
+        switch await DeviceCtl.clipboard(direction, udid: device.udid) {
+        case .failure(let error):
+            let verb = direction == .fromDevice ? "copy \(name)'s clipboard" : "paste onto \(name)"
+            outcome = Outcome(error: "Couldn't \(verb): \(error.reason)")
+        case .success(let clip) where clip.items == 0:
+            outcome = Outcome(error: direction == .fromDevice ? "\(name)'s clipboard is empty"
+                                                              : "Nothing on this Mac's clipboard could go to \(name)")
+        case .success(let clip):
+            outcome = Outcome(note: direction == .fromDevice ? "Copied \(clip.what) from \(name)'s clipboard to this Mac's"
+                                                             : "Pasted \(clip.what) onto \(name)'s clipboard")
+        }
     }
 
     /// A live view of a device's screen, with Home, Screenshot and Rotate: Xcode's Device Hub opened on it. Whether
@@ -147,7 +180,7 @@ final class Store: ObservableObject {
     @discardableResult
     func mirror(_ device: Device) -> Bool {
         guard let url = Self.mirrorURL(for: device), NSWorkspace.shared.urlForApplication(toOpen: url) != nil else {
-            outcome = (title(device), nil, "Mirroring needs Xcode's Device Hub, which isn't installed")
+            outcome = Outcome(error: "Mirroring needs Xcode's Device Hub, which isn't installed")
             return false
         }
         outcome = nil
@@ -159,7 +192,7 @@ final class Store: ObservableObject {
     func startRecording(_ device: Device) async {
         guard recording[device.id] == nil else { return }
         guard #available(macOS 15.0, *) else {
-            outcome = (title(device), nil, "Recording needs macOS 15 or later")
+            outcome = Outcome(error: "Recording needs macOS 15 or later")
             return
         }
         recording[device.id] = .starting
@@ -175,7 +208,7 @@ final class Store: ObservableObject {
             try await recorder.start(window: MirrorRecorder.window(of: device.name, before: before))
         } catch {
             recording[device.id] = nil
-            outcome = (title(device), nil, error.localizedDescription)
+            outcome = Outcome(error: error.localizedDescription)
             return
         }
         recorder.stoppedByItself = { [weak self] _ in Task { await self?.stopRecording(device) } }
@@ -197,10 +230,10 @@ final class Store: ObservableObject {
             try await recorder.stop()
             let saved = URL(fileURLWithPath: Self.capturePath(for: title(device), at: since, ext: "mp4"))
             try FileManager.default.moveItem(at: recorder.url, to: saved)
-            outcome = (title(device), saved.path, nil)
+            outcome = Outcome(path: saved.path)
             NSWorkspace.shared.open(saved)
         } catch {
-            outcome = (title(device), nil, "\(title(device))'s recording didn't save: \(error.localizedDescription)")
+            outcome = Outcome(error: "\(title(device))'s recording didn't save: \(error.localizedDescription)")
         }
     }
 

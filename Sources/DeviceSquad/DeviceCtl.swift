@@ -80,6 +80,27 @@ enum DeviceCtl {
         return DeviceError(code: code, output: out).reason
     }
 
+    /// Which way a clipboard goes: from the device to this Mac (Copy) or from this Mac to the device (Paste).
+    enum Clipboard: String {
+        case fromDevice = "from"
+        case toDevice = "to"
+    }
+
+    /// Moves the whole clipboard, every item and type, between this Mac and a device: what it moved, or why not.
+    /// all-resolved sends the data itself, not promises of it, so devicectl exits at once (with promises, `from`
+    /// stays running to hand the data over when something pastes).
+    static func clipboard(_ direction: Clipboard, udid: String) async -> Result<Clip, DeviceError> {
+        let (code, out, json) = await run(["device", "pasteboard", "transfer", direction.rawValue, "--device", udid,
+                                           "--data-policy", "all-resolved", "--timeout", "30"], timeout: 60)
+        guard code == 0, let json else { return .failure(DeviceError(code: code, output: out)) }
+        return .success(parseClip(json))
+    }
+
+    static func parseClip(_ json: [String: Any]) -> Clip {
+        let result = json["result"] as? [String: Any] ?? [:]
+        return Clip(items: result["itemCount"] as? Int ?? 0, types: result["types"] as? [String] ?? [])
+    }
+
     /// devicectl with --json-output: (exit status, its output, the JSON or nil).
     static func run(_ args: [String], timeout: TimeInterval) async -> (Int32, String, [String: Any]?) {
         let path = FileManager.default.temporaryDirectory
@@ -90,6 +111,23 @@ enum DeviceCtl {
         let json = FileManager.default.contents(atPath: path)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         return (code, out, json)
+    }
+}
+
+/// What a clipboard transfer moved: how many items, and their types (UTIs, the first item's first).
+struct Clip: Equatable {
+    let items: Int
+    let types: [String]
+
+    /// "text", "an image", "a link", "3 items", "nothing": by the first type, which is what pastes.
+    var what: String {
+        if items == 0 { return "nothing" }
+        if items > 1 { return "\(items) items" }
+        guard let type = types.first else { return "1 item" }
+        if type.contains("url") { return "a link" }
+        if ["png", "jpeg", "tiff", "heic", "gif", "image"].contains(where: type.contains) { return "an image" }
+        if ["text", "rtf", "html"].contains(where: type.contains) { return "text" }
+        return "1 item"
     }
 }
 

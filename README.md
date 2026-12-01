@@ -18,6 +18,9 @@ For each device:
   first Record asks for. The menubar icon gets a red dot while recording, and quitting saves a recording first.
 - **Screenshot**: its screen, saved as `<Name> <date> at <time>.png` where macOS saves screenshots (the Desktop unless
   you changed it), then opened. The first one asks for access to the Desktop.
+- **Copy**: its clipboard onto this Mac's. **Paste**: this Mac's clipboard onto its clipboard. Text, links and images
+  alike (every item and type goes), in about half a second; the line under the list says what went. Works with any
+  paired device, whatever Apple ID it's signed in to.
 
 Right-click a device to **rename** it (its own name shows under the new one) or **hide** it; "Show hidden" in the
 footer brings hidden ones back. Watches, TVs and Simulators aren't listed.
@@ -53,5 +56,6 @@ moment it opens), `menu.png` and `menu-dark.png`, then opens the real menu for a
 | The devices | `xcrun devicectl list devices --json-output <file>`: physical iPhones and iPads; on the network when the tunnel is `connected` or `disconnected` (not `unavailable`), on a cable when the transport is `wired` |
 | Locked | `xcrun devicectl device info lockState --device <udid>`: `passcodeRequired`, asked twice if the first fails while the tunnel comes up |
 | Screenshot | `xcrun devicectl device capture screenshot --device <udid> --destination <path>` |
+| Copy, Paste | `xcrun devicectl device pasteboard transfer from` (Copy) or `to` (Paste) `--device <udid> --data-policy all-resolved`: all-resolved sends the data itself rather than promises of it, so devicectl exits at once instead of staying to hand it over later |
 | Mirror | opens `devices://device/open?id=<CoreDevice identifier>` (devicectl's `screenViewingURL`), which Device Hub handles |
 | Record | opens the mirror, finds its window (titled with the device's name when the window server says so, else the Device Hub window that opened, else the one the mirror URL brought to the front) and records it with ScreenCaptureKit's `SCRecordingOutput` |
