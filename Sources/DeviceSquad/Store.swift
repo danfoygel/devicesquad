@@ -22,6 +22,8 @@ final class Store: ObservableObject {
     @Published private(set) var nicknames: [String: String] = [:]
     @Published private(set) var hidden: Set<String> = []
     @Published var showHidden = false
+    /// Whether a screenshot or recording opens once it's saved (in Preview, or whatever opens it). Off by default.
+    @Published var showFiles: Bool { didSet { defaults.set(showFiles, forKey: "showFiles") } }
     @Published private(set) var shooting: Set<String> = []
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
@@ -55,6 +57,7 @@ final class Store: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        showFiles = defaults.bool(forKey: "showFiles")
         devices = load([Device].self, "devices") ?? []
         lastHere = load([String: Date].self, "lastHere") ?? [:]
         nicknames = load([String: String].self, "nicknames") ?? [:]
@@ -166,7 +169,7 @@ final class Store: ObservableObject {
         save(Array(hidden), "hidden")
     }
 
-    /// A screenshot of a device's screen, saved where macOS saves screenshots, then opened.
+    /// A screenshot of a device's screen, saved where macOS saves screenshots, then opened if showFiles.
     func screenshot(_ device: Device) async {
         guard !shooting.contains(device.id) else { return }
         shooting.insert(device.id)
@@ -177,7 +180,7 @@ final class Store: ObservableObject {
             return
         }
         outcome = Outcome(path: path)
-        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        if showFiles { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
     }
 
     /// Copy: the device's clipboard onto this Mac's. Paste: this Mac's clipboard onto the device's. Every item and type
@@ -246,7 +249,7 @@ final class Store: ObservableObject {
         outcome = nil
     }
 
-    /// Stops a recording and saves it where macOS saves screenshots, then opens it.
+    /// Stops a recording and saves it where macOS saves screenshots, then opens it if showFiles.
     func stopRecording(_ device: Device) async {
         guard #available(macOS 15.0, *), case .recording(let since) = recording[device.id],
               let recorder = recorders[device.id] as? MirrorRecorder else { return }
@@ -260,7 +263,7 @@ final class Store: ObservableObject {
             let saved = URL(fileURLWithPath: Self.capturePath(for: title(device), at: since, ext: "mp4"))
             try FileManager.default.moveItem(at: recorder.url, to: saved)
             outcome = Outcome(path: saved.path)
-            NSWorkspace.shared.open(saved)
+            if showFiles { NSWorkspace.shared.open(saved) }
         } catch {
             outcome = Outcome(error: "\(title(device))'s recording didn't save: \(error.localizedDescription)")
         }
