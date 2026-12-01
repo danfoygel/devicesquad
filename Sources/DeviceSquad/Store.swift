@@ -30,6 +30,8 @@ final class Store: ObservableObject {
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
     private var recorders: [String: AnyObject] = [:]
+    /// The devices a link is being opened on, by id.
+    @Published private(set) var opening: Set<String> = []
     /// The devices whose clipboard is being copied or pasted, by id.
     @Published private(set) var clipping: Set<String> = []
     /// The last screenshot's, recording's, mirror's or clipboard's outcome.
@@ -40,6 +42,8 @@ final class Store: ObservableObject {
         var path: String?
         var note: String?
         var error: String?
+        /// The note's symbol.
+        var symbol = "doc.on.clipboard"
     }
 
     enum Recording: Equatable {
@@ -208,6 +212,54 @@ final class Store: ObservableObject {
             outcome = Outcome(note: direction == .fromDevice ? "Copied \(clip.what) from \(name)'s clipboard to this Mac's"
                                                              : "Pasted \(clip.what) onto \(name)'s clipboard")
         }
+    }
+
+    /// Opens the link on this Mac's clipboard on a device: a web page in Safari, or an app's own link (myapp://…) in
+    /// that app. A locked device asks for its passcode first, and the link opens once it's unlocked.
+    func openLink(_ device: Device) async {
+        guard !opening.contains(device.id) else { return }
+        let name = title(device)
+        guard let url = Self.link(from: NSPasteboard.general.string(forType: .URL)
+                                      ?? NSPasteboard.general.string(forType: .string)) else {
+            outcome = Outcome(error: "There's no link on this Mac's clipboard: copy one first")
+            return
+        }
+        let wasLocked = locked[device.id] == true
+        outcome = wasLocked ? Outcome(note: "Unlock \(name) to open \(Self.shortLink(url))", symbol: "lock") : nil
+        opening.insert(device.id)
+        defer { opening.remove(device.id) }
+        if let error = await DeviceCtl.open(url, udid: device.udid) {
+            let why = wasLocked && error.hasPrefix("it's not answering") ? "it wasn't unlocked in time" : error
+            outcome = Outcome(error: "Couldn't open \(Self.shortLink(url)) on \(name): \(why)")
+            return
+        }
+        if wasLocked { locked[device.id] = false }  // it had to be unlocked to open
+        outcome = Outcome(note: "Opened \(Self.shortLink(url)) on \(name)", symbol: "link")
+    }
+
+    /// The link in some copied text: a URL with a scheme ("https://…", "myapp://…"), or a bare web address
+    /// ("apple.com/iphone") taken as https. Nil for anything else: words, several lines, a file.
+    nonisolated static func link(from text: String?) -> URL? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+              !text.contains(where: \.isWhitespace) else { return nil }
+        if let url = URL(string: text), let scheme = url.scheme, scheme != "file",
+           text.contains(":/") || ["mailto", "tel", "sms", "facetime"].contains(scheme.lowercased()) {
+            return url
+        }
+        let host = text.split(separator: "/").first.map(String.init) ?? ""
+        let ending = host.split(separator: ".", omittingEmptySubsequences: false).last ?? ""
+        guard host.contains("."), !host.hasPrefix("."), ending.count >= 2, ending.allSatisfy(\.isLetter),
+              !text.contains(":"), let url = URL(string: "https://" + text), url.host != nil else { return nil }
+        return url
+    }
+
+    /// "apple.com/iphone", "myapp://settings": the link as the menu line shows it.
+    nonisolated static func shortLink(_ url: URL) -> String {
+        var text = url.absoluteString
+        for prefix in ["https://", "http://"] where text.hasPrefix(prefix) { text.removeFirst(prefix.count) }
+        if text.hasPrefix("www.") { text.removeFirst(4) }
+        if text.hasSuffix("/") { text.removeLast() }
+        return text.count > 50 ? String(text.prefix(49)) + "…" : text
     }
 
     /// A live view of a device's screen, with Home, Screenshot and Rotate: Xcode's Device Hub opened on it. Whether

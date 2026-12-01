@@ -3,9 +3,9 @@ import SwiftUI
 
 /// The menubar window: every paired iPhone and iPad at once, then, as the answers come, whether it's on the network
 /// (the dot), whether its screen is locked (a lock), when it was last seen, and for each one that's here a screenshot,
-/// a recording of its mirror, a live mirror of its screen, or its clipboard copied to or from this Mac's. Right-click a
-/// device to rename or hide it. Compact (at the bottom) shows the buttons' icons without their titles. It asks again
-/// each time it opens.
+/// a recording of its mirror, a live mirror of its screen, its clipboard copied to or from this Mac's, or the link on
+/// this Mac's clipboard opened on it. Right-click a device to rename or hide it. Compact (at the bottom) shows the
+/// buttons' icons without their titles. It asks again each time it opens.
 struct DevicesMenu: View {
     @EnvironmentObject var store: Store
 
@@ -199,6 +199,7 @@ private struct DeviceRow: View {
                       : "Show \(store.title(device))'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate")
                 ClipboardButton(device: device, here: here, direction: .fromDevice)
                 ClipboardButton(device: device, here: here, direction: .toDevice)
+                OpenLinkButton(device: device, here: here)
             }
             .controlSize(.small)
             .fixedSize()  // the buttons keep their full titles; the device column gives way
@@ -354,6 +355,25 @@ private struct ClipboardButton: View {
     }
 }
 
+/// Open URL: the link on this Mac's clipboard, opened on the device (after it's unlocked, if it's locked).
+private struct OpenLinkButton: View {
+    @EnvironmentObject var store: Store
+    let device: Device
+    let here: Bool
+
+    var body: some View {
+        let busy = store.opening.contains(device.id)
+        Button {
+            Task { await store.openLink(device) }
+        } label: {
+            Face(icon: "link", busy: busy, title: "Open URL")
+        }
+        .disabled(busy || !here)
+        .help(here ? "Open the link on this Mac's clipboard on \(store.title(device)): a web page in Safari, or an app's own link in that app (if it's locked, it asks for the passcode first)"
+                   : "\(store.title(device)) isn't on the network")
+    }
+}
+
 /// A button's icon and title, or only its icon in compact mode. It keeps the size of its widest state (each of its
 /// icons, a spinner while busy, each of its titles), so the buttons line up in columns down the table whatever state
 /// each row's is in, and the menu keeps its width as they change.
@@ -401,15 +421,15 @@ extension Face where Title == Text {
     }
 }
 
-/// Where the last screenshot or recording went, what the last Copy or Paste moved, or why the last of them (or a
-/// mirror) didn't work.
+/// Where the last screenshot or recording went, what the last Copy, Paste or Open URL did, or why the last of them
+/// (or a mirror) didn't work.
 private struct OutcomeLine: View {
     let outcome: Store.Outcome
 
     var body: some View {
         let (path, error) = (outcome.path, outcome.error)
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: error != nil ? "exclamationmark.triangle" : path != nil ? "camera" : "doc.on.clipboard")
+            Image(systemName: error != nil ? "exclamationmark.triangle" : path != nil ? "camera" : outcome.symbol)
                 .font(.caption)
                 .foregroundStyle(error == nil ? Color.secondary : Color.orange)
             if let note = outcome.note {
