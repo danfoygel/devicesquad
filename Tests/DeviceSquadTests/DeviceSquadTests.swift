@@ -92,6 +92,21 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertEqual(Clip(items: 0, types: []).what, "nothing")
     }
 
+    /// What on this Mac's clipboard shows Paste: something a device can take, not files copied in Finder.
+    func testWhatCanBePasted() {
+        XCTAssertTrue(Store.pasteable([["public.utf8-plain-text"]]))
+        XCTAssertTrue(Store.pasteable([["public.rtf", "public.html", "public.utf8-plain-text"]]))
+        XCTAssertTrue(Store.pasteable([["public.url", "public.utf8-plain-text"]]))
+        XCTAssertTrue(Store.pasteable([["public.png"]]))
+        XCTAssertTrue(Store.pasteable([["public.tiff"]]))
+        XCTAssertTrue(Store.pasteable([["com.adobe.pdf"]]))
+        XCTAssertTrue(Store.pasteable([["public.file-url", "public.utf8-plain-text"], ["public.utf8-plain-text"]]))
+        XCTAssertFalse(Store.pasteable([]))
+        XCTAssertFalse(Store.pasteable([[]]))
+        XCTAssertFalse(Store.pasteable([["public.file-url", "public.utf8-plain-text", "public.tiff"]]))
+        XCTAssertFalse(Store.pasteable([["com.example.private-type"]]))
+    }
+
     /// The link Open URL finds on the clipboard, and how the menu line shows it.
     func testLinksFromTheClipboard() {
         func link(_ text: String) -> String? { Store.link(from: text)?.absoluteString }
@@ -105,6 +120,15 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertNil(link("v1.2"))
         XCTAssertNil(link("12:30"))
         XCTAssertNil(Store.link(from: nil))
+
+        // On the clipboard: its URL, else its text; nothing for files copied in Finder, whose text is their names.
+        let web = [["public.url", "public.utf8-plain-text"]]
+        XCTAssertEqual(Store.link(web, url: "https://apple.com/", text: "Apple")?.absoluteString, "https://apple.com/")
+        XCTAssertEqual(Store.link([["public.utf8-plain-text"]], url: nil, text: "apple.com")?.absoluteString,
+                       "https://apple.com")
+        XCTAssertNil(Store.link([["public.utf8-plain-text"]], url: nil, text: "hello there"))
+        XCTAssertNil(Store.link([["public.file-url", "public.utf8-plain-text"]], url: nil, text: "notes.txt"))
+        XCTAssertNil(Store.link([], url: nil, text: nil))
 
         XCTAssertEqual(Store.shortLink(URL(string: "https://www.apple.com/")!), "apple.com")
         XCTAssertEqual(Store.shortLink(URL(string: "myapp://settings")!), "myapp://settings")

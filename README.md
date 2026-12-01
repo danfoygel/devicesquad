@@ -29,9 +29,10 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 - **Move the clipboard both ways.** **Copy** puts the device's clipboard on your Mac's; **Paste** puts your Mac's
   clipboard on the device's. Text, links and images all go across in about half a second, and a line under the list
   says what went. It works with any paired device, whatever Apple ID it's signed in to: no Universal Clipboard needed.
-- **Open a link on the phone.** Copy a link on your Mac, click **Open URL**, and it opens on that device: a web
-  page in Safari, or an app's own link (`myapp://settings`) in that app. Handy for testing deep links. If the device
-  is locked it asks for the passcode first, then opens the link.
+  **Paste** is greyed out until your Mac's clipboard has something a device can take (not files copied in Finder).
+- **Open a link on the phone.** Copy a link on your Mac, click **Open URL** (greyed out until there's a link on your
+  clipboard), and it opens on that device: a web page in Safari, or an app's own link (`myapp://settings`) in that
+  app. Handy for testing deep links. If the device is locked it asks for the passcode first, then opens the link.
 - **A live mirror.** Click **Mirror** to see the device's screen on your Mac, with Home, Screenshot and Rotate
   buttons. Handy for demos, pairing or a screen share. Lock the device first: Xcode's Device Hub only shows a
   device's screen while it's locked.
