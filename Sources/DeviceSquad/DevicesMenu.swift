@@ -96,6 +96,9 @@ struct DevicesMenu: View {
     private var footer: some View {
         HStack {
             LoginToggle()
+            Toggle("Show files", isOn: $store.showFiles)
+                .toggleStyle(.checkbox)
+                .help("Open each screenshot and recording once it's saved")
             Toggle("Compact", isOn: $store.compact)
                 .toggleStyle(.checkbox)
                 .help("Show the buttons' icons without their titles")
