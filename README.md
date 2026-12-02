@@ -87,7 +87,7 @@ A device can lose its pairing, after some iOS updates or a reset of its Location
 lists it but says **Doesn't trust this Mac** under its name, and its buttons are greyed out. Do the steps above again
 to pair it back.
 
-#### Developer Mode (optional)
+#### Developer Mode
 
 The list, last-seen times and the lock work without it, but on iOS 16 and later the buttons (**Screenshot**, **Long
 Shot**, **Record**, **Mirror**, **Copy**, **Paste** and **Open URL**) use Xcode's developer tools on the device,
