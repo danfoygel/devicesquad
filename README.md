@@ -44,8 +44,8 @@ them without touching the device, AirDropping files or opening Xcode's windows y
   pairing or a screen share. (How it differs from macOS's iPhone Mirroring is [below](#mirror-vs-iphone-mirroring).)
 - **Names that make sense.** Right-click a device to rename it ("QA iPhone" instead of "iPhone"), or hide one you
   don't use.
-- **Nothing to set up.** Any iPhone or iPad you've paired with Xcode is already in the list. No accounts, no app on
-  the phone, no cables required.
+- **Nothing to set up.** Any iPhone or iPad you've paired with Xcode is already in the list (new device? See
+  [Pairing a device](#pairing-a-device)). No accounts, no app on the phone, no cables required.
 
 <p align="center">
   <img src="docs/demo-recording.png" width="800" alt="Recording the QA iPhone's screen (Stop 0:43), with a line saying a screenshot of the Beta iPhone was just saved">
@@ -62,8 +62,46 @@ You need a Mac with macOS 13 or later and Xcode installed. Then:
 This builds DeviceSquad, puts it in `~/Applications` and opens it. Look for the iPhone icon in your menubar. Tick
 **Open at login** in its menu to keep it there.
 
-If a device isn't listed, pair it with Xcode once (Window › Devices and Simulators, or Device Hub). It shows up in
-DeviceSquad from then on.
+If a device isn't listed, pair it with your Mac once: see [Pairing a device](#pairing-a-device).
+
+### Pairing a device
+
+DeviceSquad lists every iPhone and iPad that Xcode has paired with this Mac. To add a new one, you pair it once, with
+a cable:
+
+1. **Plug the device into your Mac** with a USB cable, and unlock it.
+2. **Trust the Mac.** The device asks *Trust This Computer?*: tap **Trust** and enter its passcode. (No prompt? Unplug
+   it and plug it in again while it's unlocked.)
+3. **Open Xcode's Devices window**: in Xcode, Window › Devices and Simulators (or Device Hub), and click the device in
+   the list on the left. The first time, Xcode spends a few minutes getting it ready ("Preparing iPhone for
+   development…"); leave it plugged in until that's done.
+4. **Open DeviceSquad's menu.** The device is in the list within a second or two.
+
+That's it: you can unplug it now. Whenever it's on the same Wi-Fi as your Mac it has a green dot and every button
+works, no cable needed. (If the Devices window shows a **Connect via network** box for it, make sure it's ticked.)
+
+To check from Terminal, `xcrun devicectl list devices` lists what's paired: if the device is there, it's in DeviceSquad
+too.
+
+A device can lose its pairing, after some iOS updates or a reset of its Location & Privacy settings. DeviceSquad still
+lists it but says **Doesn't trust this Mac** under its name, and its buttons are greyed out. Do the steps above again
+to pair it back.
+
+#### Developer Mode (optional)
+
+The list, last-seen times and the lock work without it, but on iOS 16 and later the buttons (**Screenshot**, **Long
+Shot**, **Record**, **Mirror**, **Copy**, **Paste** and **Open URL**) use Xcode's developer tools on the device,
+which only work once Developer Mode is on. If you've already run an app on the device from Xcode, it's on. Otherwise:
+
+1. **Pair the device first** (above). The Developer Mode setting is hidden until the device has been connected to a
+   Mac with Xcode.
+2. On the device, open **Settings › Privacy & Security**, scroll to the bottom, and tap **Developer Mode**. (Not there?
+   Plug it into the Mac again, open Xcode's Devices window, and look again.)
+3. **Turn on Developer Mode** and tap **Restart**.
+4. After it restarts, unlock it: it asks whether to turn on Developer Mode. Tap **Turn On** and enter the passcode.
+
+To turn it off later, switch off the same setting; the device restarts and the buttons stop working until you turn it
+on again. It stays paired either way.
 
 ### Mirror vs. iPhone Mirroring
 
