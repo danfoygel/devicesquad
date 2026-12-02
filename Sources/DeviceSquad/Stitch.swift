@@ -268,8 +268,10 @@ enum Stitch {
     /// The scroll bar iOS shows at the right edge of the screen while a page scrolls, and for a moment after: it's in
     /// most frames, a little lower in each, so pieces of it would run down the picture's edge. But each part of the
     /// page shows in two or three overlapping frames, the scroll bar somewhere else in each, so for every row the
-    /// right edge (the 5% the rows leave out) is taken from the frame where it's plainest: least unlike the pixel
-    /// just left of it, as a page's margin is. Only from frames whose row is otherwise the same as this one's.
+    /// right edge (the 5% the rows leave out) is taken from the frame where it's plainest: least unlike the screen's
+    /// last pixel, right of the bar, as a page's margin is. (Not the pixel left of the 5%: a picture can reach into it,
+    /// and then the grey bar is nearer the picture's colour than the blank margin is. A picture there is the same in
+    /// every frame; only the bar comes and goes.) Only from frames whose row is otherwise the same as this one's.
     private static func clearScrollBar(_ out: UnsafeMutablePointer<UInt8>, plan: Plan, frames: [CGImage],
                                        rows: [Rows], space: CGColorSpace) {
         let width = frames[0].width, height = frames[0].height
@@ -291,7 +293,8 @@ enum Stitch {
         func plainness(_ frame: Int, _ row: Int) -> Int {
             let pixels = edges[frame], at = row * edge * 4
             var total = 0
-            for x in 1..<edge { for c in 0..<3 { total += abs(Int(pixels[at + x * 4 + c]) - Int(pixels[at + c])) } }
+            let last = at + (edge - 1) * 4
+            for x in 1..<(edge - 1) { for c in 0..<3 { total += abs(Int(pixels[at + x * 4 + c]) - Int(pixels[last + c])) } }
             return total
         }
         for (i, piece) in plan.pieces.enumerated() {

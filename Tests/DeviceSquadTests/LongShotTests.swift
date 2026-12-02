@@ -21,13 +21,15 @@ struct FakePage {
     /// A scroll bar at the screen's right edge, over the page's margin: 40 rows, lower the further it's scrolled.
     var scrollBar = false
 
-    init(height: Int, seed: Int = 1) {
+    /// margin: the blank columns at the right, where the scroll bar shows (12 is more than the 5% the rows leave
+    /// out; a page whose pictures come nearer the edge has less).
+    init(height: Int, seed: Int = 1, margin: Int = 12) {
         self.height = height
         var pixels = [UInt8](repeating: 255, count: Self.width * height * 4)
         for y in 0..<height {
             let band = y / 4
             guard band % 11 != 10 else { continue }  // a blank band now and then, like the space between paragraphs
-            for x in 0..<(Self.width - 12) {  // a blank margin on the right, as pages have
+            for x in 0..<(Self.width - margin) {  // a blank margin on the right, as pages have
                 let block = x / 10
                 var h = UInt32(truncatingIfNeeded: band &* 7919 &+ block &* 104_729 &+ seed &* 31)
                 h = (h ^ (h >> 13)) &* 0x5bd1e995
@@ -194,6 +196,17 @@ final class StitchTests: XCTestCase {
         assertSame(Stitch.render(plan, frames: frames, rows: rows), page.expected(last: 410))
         // Without the frames' rows, it's left in.
         XCTAssertNotEqual(Stitch.render(plan, frames: frames)?.pixels, page.expected(last: 410).pixels)
+    }
+
+    /// The same, beside pictures that reach into the right 5% (16-point margins are 4% of an iPhone's width): the
+    /// right edge of a row with the scroll bar on it isn't taken as the plainer one because the bar is nearer the
+    /// picture's colour than the blank margin is.
+    func testScrollBarBesidePictures() {
+        var page = FakePage(height: 800, margin: 6)
+        page.scrollBar = true
+        let frames = [0, 150, 300, 410].map(page.frame(at:))
+        let rows = frames.map { Stitch.rows(of: $0)! }
+        assertSame(Stitch.render(Stitch.plan(rows), frames: frames, rows: rows), page.expected(last: 410))
     }
 
     /// A frame that didn't move, or went back up, adds nothing.
