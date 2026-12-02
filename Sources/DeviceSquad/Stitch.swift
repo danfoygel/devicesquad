@@ -32,10 +32,10 @@ enum Stitch {
     /// A row counts towards lining frames up when it has something on it: its strips' brightness spans more than
     /// this. A blank row matches any other blank row, wherever it is.
     static let featureSpan: Int32 = 8 * scale
-    /// Two frames line up at a shift when at most this share of the overlap's rows with something on them differ
-    /// (something on the page moving, say). The right shift misses next to none; a wrong one on a page of similar
-    /// lines (headlines in one font) can miss few enough to pass a looser limit, and garble the picture.
-    static let misses = 0.1
+    /// Two frames line up at a shift when at most this share of the overlap's rows with something on them differ: a
+    /// page's ads and videos change between screenshots a few seconds apart, and the right shift has to allow for
+    /// them. At a wrong shift nearly all of them differ.
+    static let misses = 0.2
 
     /// Whether frame b lines up below frame a: the page scrolled down from one to the other, and they overlap enough
     /// to say how far.
@@ -171,7 +171,8 @@ enum Stitch {
             var run = 0
         }
         var pieces: [Piece] = []
-        /// Frames that didn't overlap the one before: they're joined with a possible gap.
+        /// Frames that didn't line up with the one before: joined where the others did (or whole), with a possible gap
+        /// or repeat.
         var gaps = 0
         /// The rows of each frame that show the page, between what stays put at the top and bottom.
         var top = 0, bottom = 0
@@ -186,15 +187,20 @@ enum Stitch {
         let (top, bottom) = fixed(frames)
         // The frames kept, each with how far it scrolled from the one before (nil: they don't overlap).
         var kept: [(frame: Int, shift: Int?)] = [(0, nil)]
+        var found: [Int] = []  // the shifts that lined up
         var gaps = 0
         for k in frames.indices.dropFirst() {
             let last = frames[kept.last!.frame]
             if let d = shift(from: last, to: frames[k], top: top, bottom: bottom) {
                 kept.append((k, d))
+                found.append(d)
             } else if same(last, frames[k]) || shift(from: frames[k], to: last, top: top, bottom: bottom) != nil {
                 continue
             } else {
-                kept.append((k, nil))
+                // It doesn't line up (the page changed between them: an ad, a video): every swipe is the same, so
+                // it most likely scrolled as far as the others did. Joined there, it repeats or skips a little at
+                // most; joined whole, it would repeat what overlaps. Whole only when there's nothing to go by.
+                kept.append((k, found.isEmpty ? nil : found.sorted()[found.count / 2]))
                 gaps += 1
             }
         }

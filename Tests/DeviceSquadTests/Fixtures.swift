@@ -182,6 +182,9 @@ final class FakeServices: @unchecked Sendable {
     var swipes: Int { lock.withLock { _swipes } }
     /// How far the fake page has been scrolled, in rows.
     var scrolled: Int { lock.withLock { _scrolled } }
+    /// Whether it was ever swiped down (scrolled back up).
+    var swipedBack: Bool { lock.withLock { _swipedBack } }
+    private var _swipedBack = false
     var taps: [CGPoint] { lock.withLock { _taps } }
     var recorded: [(name: String, before: [CGWindowID])] { lock.withLock { _recorded } }
 
@@ -204,6 +207,7 @@ final class FakeServices: @unchecked Sendable {
                 let count = self.lock.withLock { () -> Int in
                     self._swipes += 1
                     let up = from.y > to.y
+                    if !up { self._swipedBack = true }
                     let by = up ? (self.jumps[self._swipes] ?? self.step) : -self.step / 2
                     self._scrolled = max(0, min(self.farthest, self._scrolled + by))
                     return self._swipes

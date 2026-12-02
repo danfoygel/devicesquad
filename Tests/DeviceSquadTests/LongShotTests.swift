@@ -212,6 +212,20 @@ final class StitchTests: XCTestCase {
         XCTAssertEqual(image?.height, FakePage.screen * 2 - FakePage.header - FakePage.footer)
     }
 
+    /// A frame that doesn't line up with the one before (part of the page changed) is joined where the others lined
+    /// up, not whole: the picture is as tall as the page, nothing repeated. (The frame after it, compared with the
+    /// changed one, doesn't line up either: two gaps.)
+    func testUnmatchedJoinedAtTheUsualShift() throws {
+        let page = FakePage(height: 1100)
+        var changed = page
+        changed.overlays = [120..<300]
+        let frames = [0, 150, 300, 450, 600].map { $0 == 450 ? changed.frame(at: $0) : page.frame(at: $0) }
+        let plan = Stitch.plan(frames.map { Stitch.rows(of: $0)! })
+        XCTAssertEqual(plan.gaps, 2)
+        XCTAssertEqual(plan.pieces.map(\.frame), [0, 1, 2, 3, 4])
+        XCTAssertEqual(plan.height, page.expected(last: 600).height)
+    }
+
     func testOneFrame() {
         let page = FakePage(height: 800)
         let (image, plan) = stitched(page, offsets: [0])
@@ -438,25 +452,8 @@ final class LongShotTests: XCTestCase {
         XCTAssertNil(store.outcome?.warning)
     }
 
-    /// A swipe that went too far for the screenshots to overlap: taken again, then from half a swipe back up, which
-    /// lines up, and on from there.
-    func testOvershootGoesBack() async throws {
-        let page = FakePage(height: 1300)
-        hub.jumps = [2: 300]  // 150, then 450: 300 apart, more than the screenshots can overlap
-        FakeDeviceCtl.fixture { [hub] args, _ in
-            if let path = FakeDeviceCtl.value(of: "--destination", in: args) {
-                FakePage.write(page.frame(at: min(hub!.scrolled, page.height - FakePage.shown)), to: path)
-            }
-            return (0, "", nil)
-        }
-        let store = makeStore()
-        await store.longShot(phone)
-        XCTAssertNil(store.outcome?.warning)
-        XCTAssertEqual(try XCTUnwrap(store.outcome?.path.flatMap(Stitch.image(at:))).pixels,
-                       page.expected(last: page.height - FakePage.shown).pixels)
-    }
-
-    /// Too far even from half a swipe back: joined anyway, and the menu says there's a gap.
+    /// A swipe that went too far for the screenshots to overlap: taken again, then joined anyway, and the menu says
+    /// there's a gap. It doesn't go back up to look again.
     func testTooFarIsAGap() async throws {
         let page = FakePage(height: 1600)
         hub.jumps = [2: 600]
@@ -470,6 +467,7 @@ final class LongShotTests: XCTestCase {
         await store.longShot(phone)
         XCTAssertNotNil(store.outcome?.path)
         XCTAssertEqual(store.outcome?.warning, "Saved with a gap: part of the page changed as it scrolled")
+        XCTAssertFalse(hub.swipedBack)
     }
 
     /// A page no longer than the screen: one screen, and a word that it didn't scroll.

@@ -530,8 +530,6 @@ final class Store: ObservableObject {
     /// at the top and bottom.
     static let swipeFrom = CGPoint(x: 0.5, y: 0.62)
     static let swipeTo = CGPoint(x: 0.5, y: 0.46)
-    /// Half a swipe back down, scrolling the page back up: when a screenshot went too far to line up.
-    static let swipeBack = CGPoint(x: 0.5, y: 0.54)
     /// The status bar on the mirror's window, left of the Dynamic Island, by the clock: tapping it scrolls to the top.
     static let statusBar = CGPoint(x: 0.25, y: 0.1)
 
@@ -602,16 +600,11 @@ final class Store: ObservableObject {
             if let last {
                 if Stitch.same(last, shot.rows) { break }  // the swipe didn't scroll it: the end of the page
                 if !Stitch.linesUp(last, shot.rows) {
-                    // Something in the way (a notification sliding in), or the page went further than the screenshots
-                    // overlap: look again in a moment, then from half a swipe back up. Failing that, it's joined with
-                    // a gap.
-                    await services.pause(2)
-                    if case .success(let again) = await shoot(), Stitch.linesUp(last, again.rows) {
-                        shot = again
-                    } else if await services.swipe(window, Self.swipeTo, Self.swipeBack) == nil {
-                        await services.pause(0.8)
-                        if case .success(let back) = await shoot(), Stitch.linesUp(last, back.rows) { shot = back }
-                    }
+                    // Something in the way, like a notification sliding in: look again in a moment. Failing that,
+                    // it's joined with a gap. (Not from further back up: in Safari that brings its toolbars back,
+                    // and the next screenshot is further off still.)
+                    await services.pause(1.5)
+                    if case .success(let again) = await shoot(), Stitch.linesUp(last, again.rows) { shot = again }
                 }
             }
             frames.append(shot.path)
