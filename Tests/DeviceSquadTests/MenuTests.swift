@@ -190,9 +190,11 @@ final class MenuTests: XCTestCase {
             XCTAssertEqual([control.busy, control.enabled], [true, false])
         }
         XCTAssertEqual(row(store, phone).screenshot.busy, false)
+        XCTAssertTrue(store.capturing)  // the menubar icon's red dot while the screenshot is taken
         gate.release()
         for task in work { await task.value }
         XCTAssertEqual(row(store, pad).screenshot, .init(enabled: true, help: busy.screenshot.help))
+        XCTAssertFalse(store.capturing)
         pasteboard.releaseGlobally()
     }
 

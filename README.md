@@ -10,7 +10,7 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.png">
-    <img src="docs/demo.png" width="800" alt="The DeviceSquad menu: five devices, each with when it was last seen and Screenshot, Record, Mirror, Copy, Paste and Open URL buttons">
+    <img src="docs/demo.png" width="800" alt="The DeviceSquad menu: five devices, each with when it was last seen and Screenshot, Long Shot, Record, Mirror, Copy, Paste and Open URL buttons">
   </picture>
 </p>
 
@@ -23,6 +23,12 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 - **Screenshots in one click.** Click **Screenshot** and the picture is saved on your Mac right away,
   next to your other screenshots (`Beta iPhone 2026-12-01 at 14.17.41.png`). No AirDrop, no Photos sync. Tick
   **Show files** at the bottom of the menu to have each screenshot and recording open once it's saved.
+- **Long screenshots, hands-off.** Click **Long Shot** and DeviceSquad scrolls the page on the device itself, from
+  the top to the bottom, taking a screenshot every swipe, then stitches them into one tall picture: a whole settings
+  screen, chat or web page, in any app. The status bar and any bars at the top and bottom of the screen appear
+  once. It saves the page twice: `…-tall.png`, one long column, and `…-wide.png`, the same cut into screen-sized
+  pages side by side, each cut in a blank gap (between lines, paragraphs or pictures) so no text is sliced in half.
+  Click **Stop** to save what it has so far.
 - **Screen recordings of real devices.** Click **Record**, use the app on the phone, click **Stop**: you get an
   `.mp4` on your Mac. Good for bug reports, demos and App Store previews. (Xcode can only record Simulators.)
 - **Move the clipboard both ways.** **Copy** puts the device's clipboard on your Mac's; **Paste** puts your Mac's
@@ -45,8 +51,8 @@ them without touching the device, AirDropping files or opening Xcode's windows y
   Off by default.
 - **Names that make sense.** Right-click a device to rename it ("QA iPhone" instead of "iPhone"), or hide one you
   don't use.
-- **Nothing to set up.** Any iPhone or iPad you've paired with Xcode is already in the list. No accounts, no app on
-  the phone, no cables required.
+- **Nothing to set up.** Any iPhone or iPad you've paired with Xcode is already in the list (new device? See
+  [Pairing a device](#pairing-a-device)). No accounts, no app on the phone, no cables required.
 
 <p align="center">
   <img src="docs/demo-recording.png" width="800" alt="Recording the QA iPhone's screen (Stop 0:43), with a line saying a screenshot of the Beta iPhone was just saved">
@@ -63,8 +69,42 @@ You need a Mac with macOS 13 or later and Xcode installed. Then:
 This builds DeviceSquad, puts it in `~/Applications` and opens it. Look for the iPhone icon in your menubar. Tick
 **Open at login** in its menu to keep it there.
 
-If a device isn't listed, pair it with Xcode once (Window › Devices and Simulators, or Device Hub). It shows up in
-DeviceSquad from then on.
+If a device isn't listed, pair it with your Mac once: see [Pairing a device](#pairing-a-device).
+
+### Pairing a device
+
+DeviceSquad lists every iPhone and iPad that Xcode has paired with this Mac, and its buttons work on the ones with
+Developer Mode turned on. To set up a new one, you connect it once with a cable:
+
+1. **Plug the device into your Mac** with a USB cable, and unlock it.
+2. **Trust the Mac.** The device asks *Trust This Computer?*: tap **Trust** and enter its passcode. (No prompt? Unplug
+   it and plug it in again while it's unlocked.)
+3. **Open Xcode's Devices window**: in Xcode, Window › Devices and Simulators (or Device Hub), and click the device in
+   the list on the left. A device that hasn't been used with Xcode before says **Enable Developer Mode**: that's the
+   next step. (If Xcode starts "Preparing iPhone for development…" instead, Developer Mode is already on: skip to
+   step 5.)
+4. **Turn on Developer Mode** on the device: open **Settings › Privacy & Security**, scroll to the bottom, tap
+   **Developer Mode**, turn it on and tap **Restart**. When it has restarted, unlock it, tap **Turn On** and enter the
+   passcode. (The setting only appears once the device has been plugged into a Mac with Xcode, which is why it comes
+   after step 3.)
+5. **Let Xcode get it ready.** Back in the Devices window, Xcode spends a few minutes preparing the device for
+   development. Leave it plugged in until that's done.
+6. **Open DeviceSquad's menu.** The device is in the list within a second or two.
+
+Without Developer Mode the device is still listed, and DeviceSquad can tell whether it's locked, but **Screenshot**,
+**Long Shot**, **Record**, **Mirror**, **Copy**, **Paste** and **Open URL** don't work: iOS only lets Xcode's
+developer tools onto a device with Developer Mode on. If you turn it off later, the device stays paired, but those
+buttons stop working until you turn it on again.
+
+That's it: you can unplug it now. Whenever it's on the same Wi-Fi as your Mac it has a green dot and every button
+works, no cable needed. (If the Devices window shows a **Connect via network** box for it, make sure it's ticked.)
+
+To check from Terminal, `xcrun devicectl list devices` lists what's paired: if the device is there, it's in DeviceSquad
+too.
+
+A device can lose its pairing, after some iOS updates or a reset of its Location & Privacy settings. DeviceSquad still
+lists it but says **Doesn't trust this Mac** under its name, and its buttons are greyed out. Do the steps above again
+to pair it back.
 
 ### Mirror vs. iPhone Mirroring
 
@@ -85,10 +125,30 @@ your own phone when it's out of reach.
 ### Screen recording
 
 Recording needs macOS 15 or later and the Screen Recording permission, which DeviceSquad asks for the first time you
-click **Record**. The menubar icon gets a red dot while a recording is going, and quitting DeviceSquad saves it first.
+click **Record**. The menubar icon gets a red dot while a recording is going (and while a screenshot or long screenshot is being taken), and quitting DeviceSquad saves a recording first.
 
 If Record keeps saying it needs the permission even though it's turned on, remove DeviceSquad in System Settings ›
 Privacy & Security › Screen & System Audio Recording and turn it on again.
+
+### Long screenshots
+
+Long Shot scrolls the device through its mirror in Device Hub, which lets a paired Mac control the device, so
+DeviceSquad needs the Accessibility permission to send the mirror its swipes. It asks the first time you click
+**Long Shot**: turn DeviceSquad on in System Settings › Privacy & Security › Accessibility, then click it again.
+
+Device Hub only takes swipes that come as if from the mouse, so while it scrolls the mirror comes to the front and the
+pointer jumps to it for each swipe (half a second), then back to where it was. Leave the mouse alone until it's done,
+or open DeviceSquad's menu: that pauses the scrolling, so you can click **Stop**. If another window covers the mirror,
+it stops and saves what it has.
+
+It starts by tapping the status bar, which takes most pages to the top, and stops when a swipe no longer moves the
+page (or after 100 screenshots). Each swipe scrolls about a third of a screen, and a screenshot takes about 2½
+seconds, so a long web page takes a minute or two; the first screenshot waits for iOS's "viewed remotely" banner to
+go. A screenshot that doesn't line up with the one before (a notification slid over it) is taken again a moment
+later. If something on the page changes while it scrolls (an ad, a video, a carousel), the screenshot is joined where
+the swipes before it lined up, and the menu says the picture may have a gap. Some pages reload every few minutes, which
+takes them back to the top: Long Shot notices, scrolls back down to where it was without keeping anything, and
+carries on.
 
 ## Good to know
 
@@ -118,6 +178,10 @@ with your real devices to `loading.png`, `menu.png`, `menu-dark.png` and `menu-l
 draw made-up devices instead (`demo.png`, `demo-dark.png`, `demo-recording.png`, `demo-compact.png`): that's how the screenshots in
 `docs/` are made.
 
+To look into a long screenshot that came out wrong, `log stream --predicate 'subsystem == "local.devicesquad"'` shows
+how each screenshot lined up with the one before, and `defaults write local.devicesquad keepLongShotFrames -bool true`
+keeps every screenshot a long shot takes in a `…-frames` folder next to the picture.
+
 DeviceSquad keeps its state (the last list, last-seen times, nicknames, hidden devices, whether the menu is compact,
 and with Battery ticked each device's last battery reading) in its user defaults
 (`local.devicesquad`).
@@ -135,6 +199,7 @@ Everything comes from `xcrun devicectl`, the same source as Xcode's Device Hub.
 | Open URL | `xcrun devicectl device process openURL <url> --device <udid>`, with the link on the Mac's clipboard (a bare `apple.com/…` is taken as https). On a locked device iOS asks for the passcode and devicectl waits, so it waits up to a minute |
 | Battery | `xcrun devicectl device capture screenshot` to a temporary file, deleted once read. Only the top of it is looked at: the battery is the rounded bar at the right end of the status bar, its solid fill (white or black; green while charging, yellow in Low Power Mode, red when low) as long as the level, the rest see-through. The percentage in or beside it, when shown, is read with Vision and used when it agrees with the fill |
 | Mirror | opens `devices://device/open?id=<CoreDevice identifier>` (devicectl's `screenViewingURL`), which Device Hub handles |
+| Long Shot | opens the mirror, taps its status bar (to the top), then takes turns: `devicectl device capture screenshot` (the full-resolution screen) and a slow swipe up the mirror window (mouse events through the login session, with the mirror brought to the front through accessibility and the pointer put back after; holding still before letting go so the page doesn't fling), until a screenshot matches the one before; one that doesn't line up with the one before is taken again a moment later, and if it still doesn't, joined at the distance the other swipes scrolled. The screenshots are lined up by where their rows match and joined halfway down each overlap, so bars floating over the page don't repeat; each row's right edge comes from whichever overlapping screenshot has no scroll bar there. `-wide.png` cuts the tall picture into pages no taller than the screen, choosing the cuts together: each in a row that's blank all the way across (as far from text as the gap allows), each page as full as it can be from the top down, and through something only when a whole screen's height has no gap; shorter pages are filled out with their own background |
 | Record | a real iPhone's screen can't be recorded directly (`devicectl`'s screen-record and Device Hub's Record Screen are for Simulators only), so it opens the mirror, finds its window (titled with the device's name when the window server says so, else the Device Hub window that opened, else the one the mirror URL brought to the front) and records it with ScreenCaptureKit's `SCRecordingOutput` |
 
 ## License
