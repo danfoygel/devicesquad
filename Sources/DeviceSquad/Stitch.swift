@@ -147,18 +147,22 @@ enum Stitch {
         let from = max(top, b.height * 22 / 100), to = min(bottom, b.height * 88 / 100)
         let minCompared = max(4, b.height / 10)
         guard to - from > minCompared else { return nil }
-        // How many of b's rows have something on them, above each row.
-        var featured = [0]
-        for y in 0..<b.height { featured.append(featured.last! + (b.features[y] ? 1 : 0)) }
+        // a's rows that are the same, in the same place, in b: they didn't move with the page, so they're over it
+        // (a sticky ad above a translucent tab bar or toolbar, which isn't among the rows that stay put at the bottom
+        // because the bar below it shows the page through it). They aren't compared: on a long swipe they'd be a
+        // large share of the overlap, all of it missed. (Two frames that didn't move at all have nothing to compare.)
+        let stayed = (0..<min(a.height, b.height)).map { a.features[$0] && rowsMatch(a, $0, b, $0) }
         var best: (shift: Int, missed: Double)?
         for d in 1...(to - from - minCompared) {
-            // b's rows [from, to - d) against a's [from + d, to).
-            let counted = featured[to - d] - featured[from]
+            // b's rows [from, to - d) against a's [from + d, to): those of b's with something on them count.
+            var counted = 0
+            for y in from..<(to - d) where b.features[y] && !stayed[y + d] { counted += 1 }
             guard counted >= max(3, (to - d - from) / 50) else { continue }
             // No match past this many misses, and no better one than the best so far: stop counting.
             let allowed = Int(Double(counted) * min(limit, best?.missed ?? limit))
             var missed = 0
-            for y in from..<(to - d) where (a.features[y + d] || b.features[y]) && !rowsMatch(a, y + d, b, y) {
+            for y in from..<(to - d) where (a.features[y + d] || b.features[y]) && !stayed[y + d]
+                && !rowsMatch(a, y + d, b, y) {
                 missed += 1
                 if missed > allowed { break }
             }
@@ -268,8 +272,10 @@ enum Stitch {
     /// The scroll bar iOS shows at the right edge of the screen while a page scrolls, and for a moment after: it's in
     /// most frames, a little lower in each, so pieces of it would run down the picture's edge. But each part of the
     /// page shows in two or three overlapping frames, the scroll bar somewhere else in each, so for every row the
-    /// right edge (the 5% the rows leave out) is taken from the frame where it's plainest: least unlike the pixel
-    /// just left of it, as a page's margin is. Only from frames whose row is otherwise the same as this one's.
+    /// right edge (the 5% the rows leave out) is taken from the frame where it's plainest: least unlike the screen's
+    /// last pixel, right of the bar, as a page's margin is. (Not the pixel left of the 5%: a picture can reach into it,
+    /// and then the grey bar is nearer the picture's colour than the blank margin is. A picture there is the same in
+    /// every frame; only the bar comes and goes.) Only from frames whose row is otherwise the same as this one's.
     private static func clearScrollBar(_ out: UnsafeMutablePointer<UInt8>, plan: Plan, frames: [CGImage],
                                        rows: [Rows], space: CGColorSpace) {
         let width = frames[0].width, height = frames[0].height
@@ -291,7 +297,8 @@ enum Stitch {
         func plainness(_ frame: Int, _ row: Int) -> Int {
             let pixels = edges[frame], at = row * edge * 4
             var total = 0
-            for x in 1..<edge { for c in 0..<3 { total += abs(Int(pixels[at + x * 4 + c]) - Int(pixels[at + c])) } }
+            let last = at + (edge - 1) * 4
+            for x in 1..<(edge - 1) { for c in 0..<3 { total += abs(Int(pixels[at + x * 4 + c]) - Int(pixels[last + c])) } }
             return total
         }
         for (i, piece) in plan.pieces.enumerated() {
