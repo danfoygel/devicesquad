@@ -176,9 +176,6 @@ struct DeviceRowState {
     var title: String { store.title(device) }
     var hidden: Bool { store.hidden.contains(device.id) }
     var here: Bool { store.listed && device.here }
-    /// Known to be unlocked: Device Hub mirrors a device only while its screen is locked, so Mirror and Record wait.
-    /// Not when the lock state is unknown (still asking, or it didn't answer): that blocks nothing.
-    var unlocked: Bool { store.locked[device.id] == false }
 
     /// The model, and the device's own name when the owner has given it another.
     var caption: String {
@@ -218,7 +215,6 @@ struct DeviceRowState {
         }
         return "Xcode can't reach \(title): wake it and unlock it, check it's on this Mac's Wi-Fi, or plug it in"
     }
-    private var lockFirst: String { "Lock \(title) first: Device Hub shows its screen only while it's locked" }
 
     var screenshot: Control {
         let busy = store.shooting.contains(device.id)
@@ -248,16 +244,16 @@ struct DeviceRowState {
         switch state {
         case .recording?: help = "Stop and save the recording where macOS saves screenshots, then open it"
         case nil where !here: help = away
-        case nil where unlocked: help = lockFirst
         default: help = "Record \(title)'s screen: its mirror in Xcode's Device Hub, until you stop it (DeviceSquad needs the Screen Recording permission)"
         }
-        return Control(enabled: !busy && (state != nil || (here && !unlocked)), busy: busy, help: help)
+        return Control(enabled: !busy && (state != nil || here), busy: busy, help: help)
     }
 
+    /// Device Hub mirrors a device whether it's locked or not (unlike macOS's iPhone Mirroring, which needs it locked).
     var mirror: Control {
-        Control(enabled: here && !unlocked,
-                help: !here ? away : unlocked ? lockFirst
-                    : "Show \(title)'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate")
+        Control(enabled: here,
+                help: here ? "Show \(title)'s screen live in Xcode's Device Hub, locked or not: click and drag on it to use it"
+                           : away)
     }
 
     /// Copy also needs something on the device's clipboard (unknown blocks nothing); Paste, something on this Mac's
