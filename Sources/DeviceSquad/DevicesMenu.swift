@@ -403,7 +403,7 @@ private struct DeviceRow: View {
     }
 }
 
-/// Record, then Stop with how long it's been going: records the device's mirror window in Device Hub.
+/// Record, then a red Stop with how long it's been going: records the device's mirror window in Device Hub.
 private struct RecordButton: View {
     @EnvironmentObject var store: Store
     let device: Device
@@ -420,18 +420,17 @@ private struct RecordButton: View {
                 }
             }
         } label: {
-            // As wide as its widest state ("Stop 00:00"), so it lines up with the other rows' Record while it records.
+            // While it records, the red stop icon says Stop and the title is only the clock; while it starts or saves,
+            // the spinner says so and the title stays Record. So it's no wider than Record, and still lines up.
             Face(icon: recording ? "stop.circle.fill" : "record.circle", tint: recording ? .red : nil,
                  busy: control.busy, icons: ["record.circle", "stop.circle.fill"],
-                 titles: ["Record", "Starting", "Saving", "Stop 00:00"], name: recording ? "Stop" : "Record") {
-                switch state {
-                case .recording(let since)?:
+                 titles: ["Record", "00:00"], name: recording ? "Stop" : "Record") {
+                if case .recording(let since)? = state {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text("Stop \(Format.clock(context.date.timeIntervalSince(since)))")
+                        Text(Format.clock(context.date.timeIntervalSince(since)))
                     }
-                case .starting?: Text("Starting")
-                case .saving?: Text("Saving")
-                case nil: Text("Record")
+                } else {
+                    Text("Record")
                 }
             }
         }

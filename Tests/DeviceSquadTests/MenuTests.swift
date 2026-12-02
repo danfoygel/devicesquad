@@ -274,7 +274,7 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(answered, opening)
     }
 
-    /// Spinners, Starting, a running Stop clock and the line under the list don't widen it either; long messages wrap.
+    /// Spinners, a running Stop clock and the line under the list don't widen it either; long messages wrap.
     func testWidthHoldsWhileButtonsWork() async throws {
         let gate = Gate()
         let store = await listedStore { _, _ in
