@@ -521,13 +521,17 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Most screenshots a long screenshot takes: about 30 screens of page.
-    static let longShotFrames = 60
+    /// Most screenshots a long screenshot takes: about 30 screens of page, a third of a screen each.
+    static let longShotFrames = 100
     /// Where Long Shot swipes on the mirror's window (fractions of it, top left 0, 0): up the middle of the screen,
-    /// clear of the title bar above and the home indicator below. 22% of the window scrolls the page about 40% of
-    /// the screen (iPhone 17), leaving more than half of it overlapping the screenshot before.
-    static let swipeFrom = CGPoint(x: 0.5, y: 0.65)
-    static let swipeTo = CGPoint(x: 0.5, y: 0.43)
+    /// clear of the title bar above and the home indicator below. 16% of the window scrolls the page about 30% of
+    /// the screen (iPhone 17; Safari can go half as far again), so each screenshot overlaps the one before by much
+    /// more than half, and each adds only a band across the middle of the screen, clear of notifications and of bars
+    /// at the top and bottom.
+    static let swipeFrom = CGPoint(x: 0.5, y: 0.62)
+    static let swipeTo = CGPoint(x: 0.5, y: 0.46)
+    /// Half a swipe back down, scrolling the page back up: when a screenshot went too far to line up.
+    static let swipeBack = CGPoint(x: 0.5, y: 0.54)
     /// The status bar on the mirror's window, left of the Dynamic Island, by the clock: tapping it scrolls to the top.
     static let statusBar = CGPoint(x: 0.25, y: 0.1)
 
@@ -569,22 +573,49 @@ final class Store: ObservableObject {
         var frames: [String] = []
         var last: Stitch.Rows?
         var stopped: String?  // why it stopped before the end of the page
-        longShots[device.id] = .scrolling(frames: 0)
-        while case .scrolling = longShots[device.id], frames.count < Self.longShotFrames {
-            let path = scratch.appendingPathComponent("\(frames.count).png").path
+        var count = 0  // screenshots taken, kept or not: each one's file name
+        func shoot() async -> Result<(path: String, rows: Stitch.Rows), DeviceError> {
+            let path = scratch.appendingPathComponent("\(count).png").path
+            count += 1
             if let error = await DeviceCtl.screenshot(udid: device.udid, to: path) {
+                return .failure(DeviceError(code: 1, output: error))
+            }
+            guard let rows = await Task.detached(operation: { Stitch.rows(at: path) }).value else {
+                return .failure(DeviceError(code: 1, output: "its screenshot couldn't be read"))
+            }
+            return .success((path, rows))
+        }
+        longShots[device.id] = .scrolling(frames: 0)
+        scrolling: while case .scrolling = longShots[device.id], frames.count < Self.longShotFrames {
+            var shot: (path: String, rows: Stitch.Rows)
+            switch await shoot() {
+            case .failure(let error):
                 if frames.isEmpty {
-                    outcome = Outcome(error: "\(name)'s long screenshot: \(error)")
+                    outcome = Outcome(error: "\(name)'s long screenshot: \(error.output)")
                     return
                 }
-                stopped = error
-                break  // stitch what it has
+                stopped = error.output
+                break scrolling  // stitch what it has
+            case .success(let taken):
+                shot = taken
             }
-            let rows = await Task.detached { Stitch.rows(at: path) }.value
-            guard let rows else { break }
-            if let last, Stitch.same(last, rows) { break }  // the swipe didn't scroll it: the end of the page
-            frames.append(path)
-            last = rows
+            if let last {
+                if Stitch.same(last, shot.rows) { break }  // the swipe didn't scroll it: the end of the page
+                if !Stitch.linesUp(last, shot.rows) {
+                    // Something in the way (a notification sliding in), or the page went further than the screenshots
+                    // overlap: look again in a moment, then from half a swipe back up. Failing that, it's joined with
+                    // a gap.
+                    await services.pause(2)
+                    if case .success(let again) = await shoot(), Stitch.linesUp(last, again.rows) {
+                        shot = again
+                    } else if await services.swipe(window, Self.swipeTo, Self.swipeBack) == nil {
+                        await services.pause(0.8)
+                        if case .success(let back) = await shoot(), Stitch.linesUp(last, back.rows) { shot = back }
+                    }
+                }
+            }
+            frames.append(shot.path)
+            last = shot.rows
             guard case .scrolling = longShots[device.id] else { break }
             longShots[device.id] = .scrolling(frames: frames.count)
             // The menu open (to click Stop): wait until it's closed.
@@ -594,8 +625,8 @@ final class Store: ObservableObject {
                 stopped = why
                 break
             }
-            // The page settles and its scroll bar fades, so it doesn't show down the side of the picture.
-            await services.pause(1.5)
+            // The page settles. (Its scroll bar may still show: the stitching takes it out.)
+            await services.pause(0.8)
         }
         longShots[device.id] = .saving
         // Two pictures: the page in one tall column, and the same cut into screen-sized pages side by side.

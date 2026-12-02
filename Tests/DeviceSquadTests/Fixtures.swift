@@ -161,6 +161,12 @@ final class FakeServices: @unchecked Sendable {
     /// The mirror's window, once it opens: nil when it doesn't.
     var mirrorWindow: CGWindowID? = 42
     private var _swipes = 0
+    private var _scrolled = 0
+    /// How far the fake page scrolls for a swipe up (half as far back for a swipe down), as far as `farthest`; a
+    /// swipe whose number is in `jumps` goes that far instead.
+    var step = 150
+    var farthest = Int.max
+    var jumps: [Int: Int] = [:]
     private var _taps: [CGPoint] = []
     /// Called with how many swipes there have been, after each one.
     var swiped: ((Int) async -> Void)?
@@ -174,6 +180,8 @@ final class FakeServices: @unchecked Sendable {
 
     var opened: [URL] { lock.withLock { _opened } }
     var swipes: Int { lock.withLock { _swipes } }
+    /// How far the fake page has been scrolled, in rows.
+    var scrolled: Int { lock.withLock { _scrolled } }
     var taps: [CGPoint] { lock.withLock { _taps } }
     var recorded: [(name: String, before: [CGWindowID])] { lock.withLock { _recorded } }
 
@@ -192,8 +200,14 @@ final class FakeServices: @unchecked Sendable {
             },
             canTouch: { _ in self.touchAllowed },
             mirrorWindow: { _, _ in self.mirrorWindow },
-            swipe: { window, _, _ in
-                let count = self.lock.withLock { () -> Int in self._swipes += 1; return self._swipes }
+            swipe: { window, from, to in
+                let count = self.lock.withLock { () -> Int in
+                    self._swipes += 1
+                    let up = from.y > to.y
+                    let by = up ? (self.jumps[self._swipes] ?? self.step) : -self.step / 2
+                    self._scrolled = max(0, min(self.farthest, self._scrolled + by))
+                    return self._swipes
+                }
                 await self.swiped?(count)
                 return window == self.mirrorWindow ? self.swipeRefusal : "its mirror closed"
             },

@@ -33,8 +33,16 @@ enum Stitch {
     /// this. A blank row matches any other blank row, wherever it is.
     static let featureSpan: Int32 = 8 * scale
     /// Two frames line up at a shift when at most this share of the overlap's rows with something on them differ
-    /// (something on the page moving, say). At a wrong shift nearly all of them do.
-    static let misses = 0.2
+    /// (something on the page moving, say). The right shift misses next to none; a wrong one on a page of similar
+    /// lines (headlines in one font) can miss few enough to pass a looser limit, and garble the picture.
+    static let misses = 0.1
+
+    /// Whether frame b lines up below frame a: the page scrolled down from one to the other, and they overlap enough
+    /// to say how far.
+    static func linesUp(_ a: Rows, _ b: Rows) -> Bool {
+        let (top, bottom) = fixed([a, b])
+        return shift(from: a, to: b, top: top, bottom: bottom) != nil
+    }
 
     /// The status bar, at the top of every frame, which isn't part of the page (its clock changes as it goes): 7.5% of
     /// the screen, an iPhone's status bar.

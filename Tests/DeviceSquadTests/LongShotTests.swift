@@ -175,7 +175,7 @@ final class StitchTests: XCTestCase {
     /// and the last frame's at the bottom, not at every seam.
     func testFloatingBars() {
         var page = FakePage(height: 800)
-        page.overlays = [60..<100, 400..<440]
+        page.overlays = [60..<100, 424..<450]
         let (image, plan) = stitched(page, offsets: [0, 140, 280, 410])
         XCTAssertEqual(plan.gaps, 0)
         assertSame(image, page.expected(last: 410))
@@ -284,7 +284,7 @@ final class LongShotTests: XCTestCase {
         return FakeDeviceCtl.fixture { args, _ in
             guard args.starts(with: ["device", "capture", "screenshot"]),
                   let path = FakeDeviceCtl.value(of: "--destination", in: args) else { return (0, "", nil) }
-            FakePage.write(page.frame(at: min(hub.swipes * 150, page.height - FakePage.shown)), to: path)
+            FakePage.write(page.frame(at: min(hub.scrolled, page.height - FakePage.shown)), to: path)
             return (0, "", nil)
         }
     }
@@ -394,6 +394,82 @@ final class LongShotTests: XCTestCase {
         XCTAssertEqual(seen, [.scrolling(frames: 1), .scrolling(frames: 2), .scrolling(frames: 3), .scrolling(frames: 4)])
         XCTAssertEqual(dot, [true, true, true, true])  // the menubar icon's red dot, all the while
         XCTAssertFalse(store.capturing)
+    }
+
+    /// devicectl's screenshots as `devicectl()` takes them, but the `n`th (from 0) has `cover` over it.
+    @discardableResult
+    private func devicectl(covering n: Int, with cover: Range<Int>) -> FakeDeviceCtl {
+        let (hub, page) = (hub!, page)
+        var covered = page
+        covered.overlays = [cover]
+        return FakeDeviceCtl.fixture { args, asked in
+            guard args.starts(with: ["device", "capture", "screenshot"]),
+                  let path = FakeDeviceCtl.value(of: "--destination", in: args) else { return (0, "", nil) }
+            let shot = Int(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent) ?? -1
+            let offset = min(hub.scrolled, page.height - FakePage.shown)
+            FakePage.write((shot == n ? covered : page).frame(at: offset), to: path)
+            return (0, "", nil)
+        }
+    }
+
+    /// A notification over the top of a screenshot, above the rows that line screenshots up: that part of each
+    /// screenshot isn't used, so it's not in the picture, and nothing is taken again. (One that reaches further down
+    /// gets the screenshot taken again, below.)
+    func testNotificationAtTheTop() async throws {
+        let fake = devicectl(covering: 2, with: 62..<100)
+        let store = makeStore()
+        await store.longShot(phone)
+        XCTAssertEqual(try XCTUnwrap(store.outcome?.path.flatMap(Stitch.image(at:))).pixels,
+                       page.expected(last: 410).pixels)
+        XCTAssertEqual(fake.calls("device", "capture", "screenshot").count, 5)
+        XCTAssertNil(store.outcome?.warning)
+    }
+
+    /// Something over the middle of a screenshot, where it would be in the picture: that screenshot doesn't line up
+    /// with the one before, so it's taken again a moment later.
+    func testCoveredScreenshotRetaken() async throws {
+        let fake = devicectl(covering: 2, with: 120..<300)
+        let store = makeStore()
+        await store.longShot(phone)
+        XCTAssertEqual(try XCTUnwrap(store.outcome?.path.flatMap(Stitch.image(at:))).pixels,
+                       page.expected(last: 410).pixels)
+        XCTAssertEqual(fake.calls("device", "capture", "screenshot").count, 6)  // one more
+        XCTAssertEqual(hub.swipes, 4)  // no going back
+        XCTAssertNil(store.outcome?.warning)
+    }
+
+    /// A swipe that went too far for the screenshots to overlap: taken again, then from half a swipe back up, which
+    /// lines up, and on from there.
+    func testOvershootGoesBack() async throws {
+        let page = FakePage(height: 1300)
+        hub.jumps = [2: 300]  // 150, then 450: 300 apart, more than the screenshots can overlap
+        FakeDeviceCtl.fixture { [hub] args, _ in
+            if let path = FakeDeviceCtl.value(of: "--destination", in: args) {
+                FakePage.write(page.frame(at: min(hub!.scrolled, page.height - FakePage.shown)), to: path)
+            }
+            return (0, "", nil)
+        }
+        let store = makeStore()
+        await store.longShot(phone)
+        XCTAssertNil(store.outcome?.warning)
+        XCTAssertEqual(try XCTUnwrap(store.outcome?.path.flatMap(Stitch.image(at:))).pixels,
+                       page.expected(last: page.height - FakePage.shown).pixels)
+    }
+
+    /// Too far even from half a swipe back: joined anyway, and the menu says there's a gap.
+    func testTooFarIsAGap() async throws {
+        let page = FakePage(height: 1600)
+        hub.jumps = [2: 600]
+        FakeDeviceCtl.fixture { [hub] args, _ in
+            if let path = FakeDeviceCtl.value(of: "--destination", in: args) {
+                FakePage.write(page.frame(at: min(hub!.scrolled, page.height - FakePage.shown)), to: path)
+            }
+            return (0, "", nil)
+        }
+        let store = makeStore()
+        await store.longShot(phone)
+        XCTAssertNotNil(store.outcome?.path)
+        XCTAssertEqual(store.outcome?.warning, "Saved with a gap: part of the page changed as it scrolled")
     }
 
     /// A page no longer than the screen: one screen, and a word that it didn't scroll.
