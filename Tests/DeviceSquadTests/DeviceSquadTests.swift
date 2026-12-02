@@ -141,6 +141,37 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertFalse(Store.pasteable([["com.example.private-type"]]))
     }
 
+    /// What Paste's tooltip says it would send.
+    func testClipboardPreviews() throws {
+        let text = [["public.utf8-plain-text"]]
+        XCTAssertEqual(Store.preview(text, text: "hello there"), "“hello there”")
+        XCTAssertEqual(Store.preview(text, text: "  first line\n\n  second\tline \n"), "“first line second line” (2 lines)")
+        let long = try XCTUnwrap(Store.preview(text, text: String(repeating: "a", count: 200)))
+        XCTAssertEqual(long, "“" + String(repeating: "a", count: 119) + "…”")
+        XCTAssertEqual(Store.preview([["public.html", "public.utf8-plain-text"]], text: "Bold words"), "“Bold words”")
+        XCTAssertEqual(Store.preview([["public.url", "public.utf8-plain-text"]], text: nil), "a link")
+        XCTAssertEqual(Store.preview([["com.adobe.pdf"]], text: nil), "a PDF")
+        XCTAssertEqual(Store.preview([["public.png"]], text: nil), "an image (PNG)")
+        XCTAssertEqual(Store.preview(text + text + text, text: "one"), "3 items, the first: “one”")
+        // Files copied in Finder go nowhere: no preview, as Paste is greyed out.
+        XCTAssertNil(Store.preview([["public.file-url", "public.utf8-plain-text"]], text: "notes.txt"))
+        XCTAssertNil(Store.preview([], text: nil))
+
+        // An image's size, from its header.
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 30, pixelsHigh: 20, bitsPerSample: 8,
+                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        XCTAssertEqual(Store.preview([["public.png"]], text: nil, imageData: { _ in png }), "an image (PNG, 30 × 20)")
+
+        // And Open URL's, what the link opens.
+        XCTAssertEqual(Store.linkKind(URL(string: "https://apple.com")!), "a web page, in its browser")
+        XCTAssertEqual(Store.linkKind(URL(string: "mailto:sam@example.com")!), "a new email, in Mail")
+        XCTAssertEqual(Store.linkKind(URL(string: "myapp://settings")!), "a myapp: link, in the app that opens those")
+        XCTAssertEqual(Store.longLink(URL(string: "https://www.apple.com/iphone/")!), "https://www.apple.com/iphone/")
+        XCTAssertEqual(Store.longLink(URL(string: "https://a.com/" + String(repeating: "a", count: 400))!).count, 300)
+    }
+
     /// The link Open URL finds on the clipboard, and how the menu line shows it.
     func testLinksFromTheClipboard() {
         func link(_ text: String) -> String? { Store.link(from: text)?.absoluteString }
