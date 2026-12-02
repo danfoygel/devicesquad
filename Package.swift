@@ -8,6 +8,8 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(name: "DeviceSquad", path: "Sources/DeviceSquad"),
-        .testTarget(name: "DeviceSquadTests", dependencies: ["DeviceSquad"], path: "Tests/DeviceSquadTests"),
+        // StatusBars: the top right of Simulator screenshots, for reading the battery from.
+        .testTarget(name: "DeviceSquadTests", dependencies: ["DeviceSquad"], path: "Tests/DeviceSquadTests",
+                    resources: [.copy("StatusBars")]),
     ]
 )

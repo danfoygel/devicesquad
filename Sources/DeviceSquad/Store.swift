@@ -28,6 +28,24 @@ final class Store: ObservableObject {
     @Published var showFiles: Bool { didSet { defaults.set(showFiles, forKey: "showFiles") } }
     /// The buttons show only their icons, not their titles: the owner's choice, kept.
     @Published var compact = false { didSet { defaults.set(compact, forKey: "compact") } }
+    /// Whether the menu shows each device's battery, read from its status bar in a screenshot taken each time the
+    /// menu opens (and then deleted). Off by default; turning it off forgets every reading.
+    @Published var showBattery: Bool {
+        didSet {
+            guard showBattery != oldValue else { return }
+            defaults.set(showBattery, forKey: "showBattery")
+            if showBattery {
+                Task { await readBatteries() }
+            } else {
+                batteries = [:]
+                defaults.removeObject(forKey: "batteries")
+            }
+        }
+    }
+    /// Each device's battery as last read, by id: kept, so a device that's away shows what it had.
+    @Published private(set) var batteries: [String: Battery] = [:]
+    /// The devices whose battery is being read, by id.
+    @Published private(set) var readingBatteries: Set<String> = []
     @Published private(set) var shooting: Set<String> = []
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
@@ -103,6 +121,8 @@ final class Store: ObservableObject {
         self.folder = folder
         self.services = services
         showFiles = defaults.bool(forKey: "showFiles")
+        showBattery = defaults.bool(forKey: "showBattery")
+        batteries = load([String: Battery].self, "batteries") ?? [:]
         devices = load([Device].self, "devices") ?? []
         lastHere = load([String: Date].self, "lastHere") ?? [:]
         nicknames = load([String: String].self, "nicknames") ?? [:]
@@ -162,10 +182,15 @@ final class Store: ObservableObject {
         deviceClipboards = deviceClipboards.filter { id, _ in here.contains { $0.id == id } }
         var asking = here.count  // lock answers to come: the spinners go once they're in, whatever the clipboards do
         if asking == 0 { checkingLocks = false }
+        let batteryOf = showBattery ? here.filter { !readingBatteries.contains($0.id) } : []
+        readingBatteries.formUnion(batteryOf.map(\.id))
         await withTaskGroup(of: Answer.self) { group in
             for device in here {
                 group.addTask { .locked(device.id, await DeviceCtl.locked(udid: device.udid)) }
                 group.addTask { .clipboard(device.id, await DeviceCtl.clipboardInfo(udid: device.udid)) }
+            }
+            for device in batteryOf {
+                group.addTask { .battery(device.id, await DeviceCtl.battery(udid: device.udid)) }
             }
             for await answer in group {
                 switch answer {
@@ -175,6 +200,8 @@ final class Store: ObservableObject {
                     if asking == 0 { checkingLocks = false }
                 case .clipboard(let id, let clip):
                     deviceClipboards[id] = clip
+                case .battery(let id, let battery):
+                    took(battery, of: id)
                 }
             }
         }
@@ -185,6 +212,27 @@ final class Store: ObservableObject {
     private enum Answer {
         case locked(String, Bool?)
         case clipboard(String, Clip?)
+        case battery(String, Battery?)
+    }
+
+    /// Reads the battery of each device that's here (when Battery is ticked, between refreshes).
+    func readBatteries() async {
+        guard showBattery, listed, !demo else { return }
+        let here = devices.filter { $0.here && !readingBatteries.contains($0.id) }
+        readingBatteries.formUnion(here.map(\.id))
+        await withTaskGroup(of: (String, Battery?).self) { group in
+            for device in here { group.addTask { (device.id, await DeviceCtl.battery(udid: device.udid)) } }
+            for await (id, battery) in group { took(battery, of: id) }
+        }
+    }
+
+    /// A battery reading: kept unless Battery was turned off meanwhile. None (the status bar wasn't showing) keeps the
+    /// last one, with its time.
+    private func took(_ battery: Battery?, of id: String) {
+        readingBatteries.remove(id)
+        guard showBattery, let battery else { return }
+        batteries[id] = battery
+        save(batteries, "batteries")
     }
 
     /// A listing: the devices now, and when each one that's here was seen.
@@ -220,6 +268,12 @@ final class Store: ObservableObject {
         ]
         nicknames = ["1": "QA iPhone"]
         locked = ["1": true, "2": true, "4": false]
+        batteries = [
+            "1": Battery(level: 82, exact: true, charging: false, lowPower: false, at: now),
+            "2": Battery(level: 46, exact: true, charging: true, lowPower: false, at: now),
+            "3": Battery(level: 15, exact: false, charging: false, lowPower: false, at: now.addingTimeInterval(-3 * 3600)),
+            "4": Battery(level: 31, exact: false, charging: false, lowPower: true, at: now),
+        ]
         canPaste = true
         clipboardLink = URL(string: "https://www.apple.com/iphone/")
         clipboardPreview = "“https://www.apple.com/iphone/”"

@@ -107,6 +107,19 @@ enum DeviceCtl {
         return DeviceError(code: code, output: out).reason
     }
 
+    /// The battery as the device's status bar shows it, or nil when it doesn't answer or the status bar isn't showing.
+    /// devicectl can't ask for it, so this takes a screenshot to a file of its own, reads the battery from the status
+    /// bar and deletes the file: nothing else in the picture is kept.
+    static func battery(udid: String) async -> Battery? {
+        let path = FileManager.default.temporaryDirectory
+            .appendingPathComponent("devicesquad-\(UUID().uuidString).png").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (code, _, _) = await run(["device", "capture", "screenshot", "--device", udid, "--destination", path,
+                                      "--timeout", "20"], timeout: 40)
+        guard code == 0 else { return nil }
+        return await Task.detached(priority: .utility) { StatusBar.battery(inScreenshotAt: path) }.value
+    }
+
     /// Which way a clipboard goes: from the device to this Mac (Copy) or from this Mac to the device (Paste).
     enum Clipboard: String {
         case fromDevice = "from"
