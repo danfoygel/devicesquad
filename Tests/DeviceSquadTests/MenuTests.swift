@@ -117,13 +117,18 @@ final class MenuTests: XCTestCase {
         pasteboard.clearContents()
         pasteboard.setString("apple.com/iphone", forType: .string)
         store.readClipboard()
-        XCTAssertEqual(row(store, pad).clipboard(.toDevice), .init(enabled: true, help: "Paste this Mac's clipboard onto iPad's clipboard"))
-        XCTAssertTrue(row(store, pad).openLink.enabled)
-        XCTAssertTrue(row(store, pad).openLink.help.hasPrefix("Open apple.com/iphone (the link on this Mac's clipboard) on iPad: "))
+        // Each says what it would send.
+        XCTAssertEqual(row(store, pad).clipboard(.toDevice),
+                       .init(enabled: true, help: "Paste this Mac's clipboard onto iPad's clipboard:\n“apple.com/iphone”"))
+        XCTAssertEqual(row(store, pad).openLink, .init(enabled: true, help: """
+            Open the link on this Mac's clipboard on iPad: a web page, in its browser
+            https://apple.com/iphone
+            """))
         pasteboard.clearContents()
         pasteboard.setString("hello there", forType: .string)   // text, not a link
         store.readClipboard()
-        XCTAssertTrue(row(store, pad).clipboard(.toDevice).enabled)
+        XCTAssertEqual(row(store, pad).clipboard(.toDevice),
+                       .init(enabled: true, help: "Paste this Mac's clipboard onto iPad's clipboard:\n“hello there”"))
         XCTAssertFalse(row(store, pad).openLink.enabled)
         pasteboard.releaseGlobally()
 

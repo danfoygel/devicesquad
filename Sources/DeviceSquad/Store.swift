@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 /// Everything the menu shows, filled in as it comes: the devices as last listed (saved, so the menu shows them the
@@ -39,6 +40,8 @@ final class Store: ObservableObject {
     /// the menu opens and whenever the clipboard changes while it's open.
     @Published private(set) var canPaste = false
     @Published private(set) var clipboardLink: URL?
+    /// What Paste would send, for its tooltip: the text (quoted, cut short), the image's kind and size, a PDF.
+    @Published private(set) var clipboardPreview: String?
     private var clipboardChange = -1
     /// The last screenshot's, recording's, mirror's or clipboard's outcome.
     @Published private(set) var outcome: Outcome?
@@ -192,6 +195,7 @@ final class Store: ObservableObject {
         locked = ["1": true, "2": true, "4": false]
         canPaste = true
         clipboardLink = URL(string: "https://www.apple.com/iphone/")
+        clipboardPreview = "“https://www.apple.com/iphone/”"
         listed = true
         refreshed = now
         if let recordingSince {
@@ -281,6 +285,70 @@ final class Store: ObservableObject {
         let items = (pasteboard.pasteboardItems ?? []).map { $0.types.map(\.rawValue) }
         canPaste = Self.pasteable(items)
         clipboardLink = Self.link(items, url: pasteboard.string(forType: .URL), text: pasteboard.string(forType: .string))
+        clipboardPreview = canPaste ? Self.preview(items, text: pasteboard.string(forType: .string)
+                                                       ?? pasteboard.string(forType: .URL),
+                                                   imageData: { self.pasteboard.data(forType: NSPasteboard.PasteboardType($0)) })
+                                    : nil
+    }
+
+    /// What a clipboard holding these items would paste, by the first item's first type a device takes: its text
+    /// ("“hello there”", one line, cut short), "an image (PNG, 1200 × 800)", "a PDF". With several items, how many
+    /// and the first. imageData reads an image type's data, for its size (read from its header, not decoded).
+    nonisolated static func preview(_ items: [[String]], text: String?, imageData: (String) -> Data? = { _ in nil })
+        -> String? {
+        guard let first = items.first(where: { pasteable([$0]) }) else { return nil }
+        let kinds = first.compactMap { type in UTType(type).map { (type, $0) } }
+        guard let (type, kind) = kinds.first(where: { _, kind in
+            [UTType.text, .url, .image, .pdf].contains { kind.conforms(to: $0) }
+        }) else { return nil }
+        let what: String
+        if kind.conforms(to: .image) {
+            let name = kind.preferredFilenameExtension?.uppercased() ?? "image"
+            if let data = imageData(type), let size = imageSize(data) {
+                what = "an image (\(name), \(size.width) × \(size.height))"
+            } else {
+                what = "an image (\(name))"
+            }
+        } else if kind.conforms(to: .pdf) {
+            what = "a PDF"
+        } else if let text, let quoted = quote(text) {
+            what = quoted
+        } else {
+            what = kind.conforms(to: .url) ? "a link" : "text"
+        }
+        let count = items.filter { pasteable([$0]) }.count
+        return count > 1 ? "\(count) items, the first: \(what)" : what
+    }
+
+    /// Some text as a tooltip shows it: quoted, on one line, at most 120 characters, with how many lines it has.
+    nonisolated static func quote(_ text: String) -> String? {
+        let lines = text.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !line.isEmpty else { return nil }
+        let short = line.count > 120 ? String(line.prefix(119)) + "…" : line
+        return lines.count > 1 ? "“\(short)” (\(lines.count) lines)" : "“\(short)”"
+    }
+
+    /// An image's size in pixels, from its header.
+    nonisolated static func imageSize(_ data: Data) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return (width, height)
+    }
+
+    /// What kind of link it is, for Open URL's tooltip: what opening it on the device does.
+    nonisolated static func linkKind(_ url: URL) -> String {
+        switch url.scheme?.lowercased() {
+        case "http", "https": return "a web page, in its browser"
+        case "mailto": return "a new email, in Mail"
+        case "tel": return "a call to that number (it asks first)"
+        case "sms": return "a new message, in Messages"
+        case "facetime", "facetime-audio": return "a FaceTime call (it asks first)"
+        case let scheme?: return "a \(scheme): link, in the app that opens those"
+        case nil: return "a link"
+        }
     }
 
     /// Whether a clipboard holding these items (each one's types, as UTIs) has something a device can take: text
@@ -324,6 +392,12 @@ final class Store: ObservableObject {
         if text.hasPrefix("www.") { text.removeFirst(4) }
         if text.hasSuffix("/") { text.removeLast() }
         return text.count > 50 ? String(text.prefix(49)) + "…" : text
+    }
+
+    /// The whole link, as Open URL's tooltip shows it: cut short only past 300 characters.
+    nonisolated static func longLink(_ url: URL) -> String {
+        let text = url.absoluteString
+        return text.count > 300 ? String(text.prefix(299)) + "…" : text
     }
 
     /// A live view of a device's screen, with Home, Screenshot and Rotate: Xcode's Device Hub opened on it. Whether

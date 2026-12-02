@@ -240,7 +240,8 @@ struct DeviceRowState {
         }
         return Control(enabled: !busy && here && store.canPaste, busy: busy,
                        help: !here ? away
-                           : store.canPaste ? "Paste this Mac's clipboard onto \(title)'s clipboard"
+                           : store.canPaste ? "Paste this Mac's clipboard onto \(title)'s clipboard:\n"
+                               + (store.clipboardPreview ?? "text, a link or an image")
                            : "Nothing on this Mac's clipboard can go to \(title): copy text, a link or an image")
     }
 
@@ -253,7 +254,9 @@ struct DeviceRowState {
                            help: "There's no link on this Mac's clipboard: copy one to open it on \(title)")
         }
         return Control(enabled: !busy, busy: busy,
-                       help: "Open \(Store.shortLink(link)) (the link on this Mac's clipboard) on \(title): a web page in Safari, or an app's own link in that app (if it's locked, it asks for the passcode first)")
+                       help: "Open the link on this Mac's clipboard on \(title): \(Store.linkKind(link))\n"
+                           + Store.longLink(link)
+                           + (store.locked[device.id] == true ? "\nIt's locked: it asks for the passcode first" : ""))
     }
 }
 
