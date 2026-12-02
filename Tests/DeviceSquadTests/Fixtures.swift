@@ -100,10 +100,12 @@ final class Gate: @unchecked Sendable {
 }
 
 extension FakeDeviceCtl {
-    /// devicectl as the fixture's devices would answer it: the listing, each udid's lock state from `locks` (the
-    /// others time out), and anything else from `other`. Lock answers wait for `lockGate`, if given.
+    /// devicectl as the fixture's devices would answer it: the listing, each udid's lock state from `locks` and what's
+    /// on its clipboard from `clipboards` (the others time out), and anything else from `other`. Lock answers wait for
+    /// `lockGate`, if given.
     @discardableResult
     static func fixture(locks: [String: Bool] = ["00008150-A": true], lockGate: Gate? = nil,
+                        clipboards: [String: [[String]]] = [:],
                         other: @escaping Answer = { _, _ in (0, "", nil) }) -> FakeDeviceCtl {
         let fake = FakeDeviceCtl { args, asked in
             if args.starts(with: ["list", "devices"]) { return (0, "", Fixtures.listingJSON) }
@@ -113,6 +115,12 @@ extension FakeDeviceCtl {
                     return (1, "ERROR: Operation timed out", nil)
                 }
                 return (0, "", ["result": ["passcodeRequired": locked]])
+            }
+            if args.starts(with: ["device", "pasteboard", "info"]) {
+                guard let items = value(of: "--device", in: args).flatMap({ clipboards[$0] }) else {
+                    return (1, "ERROR: Operation timed out", nil)
+                }
+                return (0, "", ["result": ["items": items.map { ["flavors": $0.map { ["type": $0] }] }]])
             }
             return await other(args, asked)
         }
