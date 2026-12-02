@@ -2,6 +2,11 @@ import AppKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import os
+
+/// What Long Shot did with each screenshot, for looking into one that came out wrong: `log stream --predicate
+/// 'subsystem == "local.devicesquad"'`.
+private let longShotLog = Logger(subsystem: "local.devicesquad", category: "longshot")
 
 /// Everything the menu shows, filled in as it comes: the devices as last listed (saved, so the menu shows them the
 /// moment it opens), then devicectl's list now (a fraction of a second), then whether each one that's here is locked
@@ -32,6 +37,10 @@ final class Store: ObservableObject {
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
     private var recorders: [String: MirrorRecording] = [:]
+    /// The devices a long screenshot is being taken of, by id.
+    @Published private(set) var longShots: [String: LongShot] = [:]
+    /// Whether a screenshot, long screenshot or recording is under way: the menubar icon's red dot.
+    var capturing: Bool { !shooting.isEmpty || !longShots.isEmpty || !recording.isEmpty }
     /// The devices a link is being opened on, by id.
     @Published private(set) var opening: Set<String> = []
     /// The devices whose clipboard is being copied or pasted, by id.
@@ -52,8 +61,12 @@ final class Store: ObservableObject {
     /// Where a file was saved, what was done, or why it failed.
     struct Outcome {
         var path: String?
+        /// Other files saved with it: a long screenshot's wide layout.
+        var others: [String] = []
         var note: String?
         var error: String?
+        /// Something to know about the file saved: a long screenshot that's only one screen, or has a gap.
+        var warning: String?
         /// The note's symbol.
         var symbol = "doc.on.clipboard"
     }
@@ -61,6 +74,14 @@ final class Store: ObservableObject {
     enum Recording: Equatable {
         case starting
         case recording(since: Date)
+        case saving
+    }
+
+    /// A long screenshot: opening the mirror, then a screenshot and a swipe at a time (how many screenshots so far),
+    /// then stitching them together. Stop stitches what it has.
+    enum LongShot: Equatable {
+        case starting
+        case scrolling(frames: Int)
         case saving
     }
 
@@ -72,14 +93,28 @@ final class Store: ObservableObject {
         /// Opens a URL or file in the app that opens it: whether it did.
         var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
         /// Device Hub's windows on screen now, front to back.
-        var deviceHubWindows: () -> [CGWindowID] = {
-            if #available(macOS 15.0, *) { return MirrorRecorder.deviceHubWindowIDs() }
-            return []
-        }
+        var deviceHubWindows: () -> [CGWindowID] = MirrorWindow.deviceHubWindowIDs
         /// Starts recording a device's mirror once it's open (its window found by the device's name, and the windows
         /// that were there `before` it opened) to a video at url.
         var record: (_ deviceName: String, _ before: [CGWindowID], _ url: URL) async throws -> MirrorRecording
             = Store.recordMirror
+        /// Whether DeviceSquad may touch a device through its mirror (the Accessibility permission); ask: if not,
+        /// ask for it.
+        var canTouch: (_ ask: Bool) -> Bool = MirrorControl.allowed
+        /// The mirror's window once it's open (by the device's name, and Device Hub's windows before it opened).
+        var mirrorWindow: (_ deviceName: String, _ before: [CGWindowID]) async -> CGWindowID? = {
+            await MirrorControl.window(of: $0, before: $1)
+        }
+        /// A swipe on the mirror, from one point to another as fractions of its window: nil when it swiped, else why not.
+        var swipe: (_ window: CGWindowID, _ from: CGPoint, _ to: CGPoint) async -> String? = MirrorControl.swipe
+        /// A tap on the mirror, at a point as fractions of its window: nil when it tapped, else why not.
+        var tap: (_ window: CGWindowID, _ at: CGPoint) async -> String? = MirrorControl.tap
+        /// Whether DeviceSquad's menu is open, and closing it: a swipe would land on it, and a click on Stop needs it
+        /// left alone.
+        var menuOpen: () -> Bool = { MainActor.assumeIsolated { menuWindow() != nil } }
+        var closeMenu: () -> Void = { MainActor.assumeIsolated { if menuWindow() != nil { statusItemButton()?.performClick(nil) } } }
+        /// Waits a while (the tests don't).
+        var pause: (_ seconds: Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
     }
 
     /// The store the app made, for quitting: a recording going is saved first (AppDelegate).
@@ -491,6 +526,202 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Most screenshots a long screenshot takes: about 30 screens of page, a third of a screen each.
+    static let longShotFrames = 100
+    /// Where Long Shot swipes on the mirror's window (fractions of it, top left 0, 0): up the middle of the screen,
+    /// clear of the title bar above and the home indicator below. 16% of the window scrolls the page about 30% of
+    /// the screen (iPhone 17; Safari can go half as far again), so each screenshot overlaps the one before by much
+    /// more than half, and each adds only a band across the middle of the screen, clear of notifications and of bars
+    /// at the top and bottom.
+    static let swipeFrom = CGPoint(x: 0.5, y: 0.62)
+    static let swipeTo = CGPoint(x: 0.5, y: 0.46)
+    /// The status bar on the mirror's window, left of the Dynamic Island, by the clock: tapping it scrolls to the top.
+    static let statusBar = CGPoint(x: 0.25, y: 0.1)
+
+    /// A long screenshot of what's on a device's screen, top to bottom, with no hands on the device: its mirror in
+    /// Device Hub (which lets this Mac control it), the page scrolled to the top, then a screenshot and a swipe up at
+    /// a time until the page stops moving (or stopLongShot), stitched into one tall picture saved where macOS saves
+    /// screenshots. Each touch moves the pointer to the mirror for a moment (Device Hub takes only events as if from
+    /// the mouse), so the menu is closed first, and opening it again pauses the scrolling (to click Stop).
+    func longShot(_ device: Device) async {
+        guard longShots[device.id] == nil else { return }
+        let name = title(device)
+        guard services.canTouch(true) else {
+            outcome = Outcome(error: "To scroll \(name), DeviceSquad needs the Accessibility permission: turn it on in System Settings › Privacy & Security › Accessibility, then click Long Shot again (if it's on already, quit and reopen DeviceSquad)")
+            return
+        }
+        longShots[device.id] = .starting
+        defer { longShots[device.id] = nil }
+        outcome = nil
+        let before = services.deviceHubWindows()
+        guard mirror(device) else { return }
+        // The mirror window is titled with the device's own name, not a nickname.
+        guard let window = await services.mirrorWindow(device.name, before) else {
+            outcome = Outcome(error: "Device Hub's mirror of \(name) didn't open")
+            return
+        }
+        services.closeMenu()
+        await services.pause(2)  // the mirror takes a moment to start showing the screen
+        if let why = await services.tap(window, Self.statusBar) {
+            outcome = Outcome(error: "Couldn't scroll \(name): \(why)")
+            return
+        }
+        // iOS shows a "viewed remotely from Mac" banner over the top of the screen as the mirror starts: the first
+        // screenshot, the top of the picture, waits for it to go.
+        await services.pause(4)
+
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("devicesquad-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var frames: [String] = []
+        var last: Stitch.Rows?
+        var stopped: String?  // why it stopped before the end of the page
+        var count = 0  // screenshots taken, kept or not: each one's file name
+        func shoot() async -> Result<(path: String, rows: Stitch.Rows), DeviceError> {
+            let path = scratch.appendingPathComponent("\(count).png").path
+            count += 1
+            if let error = await DeviceCtl.screenshot(udid: device.udid, to: path) {
+                return .failure(DeviceError(code: 1, output: error))
+            }
+            guard let rows = await Task.detached(operation: { Stitch.rows(at: path) }).value else {
+                return .failure(DeviceError(code: 1, output: "its screenshot couldn't be read"))
+            }
+            return .success((path, rows))
+        }
+        // The next swipe, once the menu's closed (it's open to click Stop): false when it's stopped, or can't swipe.
+        func advance() async -> Bool {
+            while services.menuOpen(), case .scrolling = longShots[device.id] { await services.pause(0.3) }
+            guard case .scrolling = longShots[device.id] else { return false }
+            if let why = await services.swipe(window, Self.swipeFrom, Self.swipeTo) {
+                stopped = why
+                return false
+            }
+            await services.pause(0.8)  // the page settles (its scroll bar may still show: the stitching takes it out)
+            return true
+        }
+        var kept: [Stitch.Rows] = []  // every screenshot kept, to spot the page going back up
+        // The page went back up (it reloaded, say): the screenshots taken since, swiping on until one lines up below
+        // the last one kept.
+        var catchingUp: [Stitch.Rows]?
+        longShots[device.id] = .scrolling(frames: 0)
+        scrolling: while case .scrolling = longShots[device.id], frames.count < Self.longShotFrames {
+            var shot: (path: String, rows: Stitch.Rows)
+            switch await shoot() {
+            case .failure(let error):
+                if frames.isEmpty {
+                    outcome = Outcome(error: "\(name)'s long screenshot: \(error.output)")
+                    return
+                }
+                stopped = error.output
+                break scrolling  // stitch what it has
+            case .success(let taken):
+                shot = taken
+            }
+            if let last, var since = catchingUp {
+                if Stitch.linesUp(last, shot.rows) {
+                    longShotLog.notice("screenshot \(count - 1, privacy: .public): back where it was")
+                    catchingUp = nil
+                } else {
+                    let stuck = since.last.map { Stitch.same($0, shot.rows) } ?? false
+                    guard !stuck, since.count < kept.count * 3 + 5 else {
+                        stopped = "the page went back to the top and didn't come back to where it was"
+                        break
+                    }
+                    since.append(shot.rows)
+                    catchingUp = since
+                    guard await advance() else { break }
+                    continue
+                }
+            } else if let last {
+                if Stitch.same(last, shot.rows) { break }  // the swipe didn't scroll it: the end of the page
+                Self.logMatch("screenshot \(count - 1)", last, shot.rows)
+                if !Stitch.linesUp(last, shot.rows) {
+                    // Something in the way, like a notification sliding in: look again in a moment. (Not from further
+                    // back up: in Safari that brings its toolbars back, and the next screenshot is further off still.)
+                    await services.pause(1.5)
+                    if case .success(let again) = await shoot() {
+                        Self.logMatch("screenshot \(count - 1), taken again", last, again.rows)
+                        if Stitch.linesUp(last, again.rows) { shot = again }
+                    }
+                }
+                if !Stitch.linesUp(last, shot.rows) {
+                    let seen = kept, rows = shot.rows
+                    if await Task.detached(operation: { Self.wentBack(rows, seen: seen) }).value {
+                        // The page is back above what's been taken already (some pages reload every few minutes,
+                        // which takes them back to the top): swipe on, keeping nothing, until it's back where it
+                        // was. Failing that, it's joined with a gap.
+                        longShotLog.notice("screenshot \(count - 1, privacy: .public): the page went back up")
+                        catchingUp = [rows]
+                        guard await advance() else { break }
+                        continue
+                    }
+                }
+            }
+            frames.append(shot.path)
+            kept.append(shot.rows)
+            last = shot.rows
+            guard case .scrolling = longShots[device.id] else { break }
+            longShots[device.id] = .scrolling(frames: frames.count)
+            guard await advance() else { break }
+        }
+        longShots[device.id] = .saving
+        // Two pictures: the page in one tall column, and the same cut into screen-sized pages side by side.
+        let date = Date(), place = folder ?? Self.captureFolder()
+        let tallPath = Self.capturePath(for: name, at: date, suffix: "-tall", ext: "png", in: place)
+        let widePath = Self.capturePath(for: name, at: date, suffix: "-wide", ext: "png", in: place)
+        let (shots, screen) = (frames, last?.height ?? 0)
+        let made = await Task.detached { () -> (plan: Stitch.Plan, wide: Bool)? in
+            guard let (tall, plan) = Stitch.tall(shots), Stitch.write(tall, to: tallPath) else { return nil }
+            let wide = Repage.wide(tall, screen: screen).map { Stitch.write($0, to: widePath) } ?? false
+            return (plan, wide)
+        }.value
+        guard let made else {
+            outcome = Outcome(error: "\(name)'s long screenshot couldn't be put together")
+            return
+        }
+        if defaults.bool(forKey: "keepLongShotFrames") {
+            // A hidden setting, for looking into a long screenshot that came out wrong: every screenshot it took,
+            // in order (`defaults write local.devicesquad keepLongShotFrames -bool true`).
+            let kept = Self.capturePath(for: name, at: date, suffix: "-frames", ext: "", in: place).dropLast()
+            try? FileManager.default.copyItem(atPath: scratch.path, toPath: String(kept))
+        }
+        let saved = [tallPath] + (made.wide ? [widePath] : [])
+        outcome = Outcome(path: tallPath, others: Array(saved.dropFirst()),
+                          warning: Self.longShotNote(frames: frames.count, gaps: made.plan.gaps, name: name,
+                                                     stopped: stopped))
+        if showFiles { saved.forEach { _ = services.open(URL(fileURLWithPath: $0)) } }
+    }
+
+    /// Whether a screenshot shows a part of the page above the last one kept (`seen`, in order): the same as, or
+    /// below, one kept before it, or above the last.
+    nonisolated static func wentBack(_ rows: Stitch.Rows, seen: [Stitch.Rows]) -> Bool {
+        guard let last = seen.last else { return false }
+        if Stitch.linesUp(rows, last) { return true }
+        return seen.dropLast().contains { Stitch.same($0, rows) || Stitch.linesUp($0, rows) }
+    }
+
+    /// Logs how a screenshot lined up with the one before.
+    nonisolated static func logMatch(_ what: String, _ last: Stitch.Rows, _ rows: Stitch.Rows) {
+        if let (shift, missed) = Stitch.bestMatch(last, rows) {
+            longShotLog.notice("\(what, privacy: .public): best \(shift) rows down, \(Int(missed * 100))% of rows differ\(missed <= Stitch.misses ? "" : ": doesn't line up", privacy: .public)")
+        } else {
+            longShotLog.notice("\(what, privacy: .public): no overlap at all")
+        }
+    }
+
+    /// Stops a long screenshot and stitches what it has.
+    func stopLongShot(_ device: Device) {
+        if case .scrolling = longShots[device.id] { longShots[device.id] = .saving }
+    }
+
+    /// What the menu says under a long screenshot that went wrong in part: nil when it's whole.
+    nonisolated static func longShotNote(frames: Int, gaps: Int, name: String, stopped: String? = nil) -> String? {
+        if let stopped { return "It stopped before the end of the page: \(stopped)" }
+        if frames == 1 { return "\(name) didn't scroll, so it's one screen: is the page longer than the screen?" }
+        if gaps > 0 { return "Saved with \(gaps == 1 ? "a gap" : "\(gaps) gaps"): part of the page changed as it scrolled" }
+        return nil
+    }
+
     /// Saves every recording going (when the app quits).
     func stopAllRecordings() async {
         for device in devices where recording[device.id] != nil {
@@ -509,10 +740,23 @@ final class Store: ObservableObject {
 
     nonisolated static func mirrorURL(for device: Device) -> URL? { URL(string: "devices://device/open?id=\(device.id)") }
 
-    /// "<folder>/<Name> 2026-12-01 at 13.04.05.<ext>". Screenshots and recordings both go there.
-    nonisolated static func capturePath(for name: String, at date: Date = Date(), ext: String,
+    /// "<folder>/<Name> 2026-12-01 at 13.04.05<suffix>.<ext>". Screenshots and recordings both go there.
+    nonisolated static func capturePath(for name: String, at date: Date = Date(), suffix: String = "", ext: String,
                                         in folder: String) -> String {
-        folder + "/" + captureName(for: name, at: date, ext: ext)
+        folder + "/" + captureName(for: name, at: date, suffix: suffix, ext: ext)
+    }
+
+    /// "Saved QA iPhone 2026-12-01 at 13.04.05.png"; for files saved together, the first's name and what each of the
+    /// others ends with instead: "Saved QA iPhone 2026-12-01 at 13.04.05-tall.png and -wide.png".
+    nonisolated static func savedText(_ paths: [String]) -> String {
+        let names = paths.map { URL(fileURLWithPath: $0).lastPathComponent }
+        guard let first = names.first else { return "" }
+        guard names.count > 1 else { return "Saved \(first)" }
+        var shared = names.dropFirst().reduce(first) { String($0.commonPrefix(with: $1)) }
+        // Back to the last "-" or space, so each ending is a whole word ("-wide.png", not "ide.png").
+        if let stop = shared.lastIndex(where: { $0 == "-" || $0 == " " }) { shared = String(shared[..<stop]) }
+        let endings = names.dropFirst().map { String($0.dropFirst(shared.count)) }
+        return "Saved \(first) and " + endings.joined(separator: " and ")
     }
 
     /// Where macOS saves screenshots: its screencapture location when that's set and is a folder, else the Desktop.
@@ -525,12 +769,12 @@ final class Store: ObservableObject {
         } ?? NSString(string: "~/Desktop").expandingTildeInPath
     }
 
-    nonisolated static func captureName(for name: String, at date: Date, ext: String) -> String {
+    nonisolated static func captureName(for name: String, at date: Date, suffix: String = "", ext: String) -> String {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
         let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        return "\(safe) \(format.string(from: date)).\(ext)"
+        return "\(safe) \(format.string(from: date))\(suffix).\(ext)"
     }
 
     private func load<T: Decodable>(_ type: T.Type, _ key: String) -> T? {

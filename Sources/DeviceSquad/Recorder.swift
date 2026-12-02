@@ -33,6 +33,23 @@ struct MirrorWindow: Equatable {
         }
         return nil
     }
+
+    static let deviceHub = "com.apple.dt.Devices"
+
+    /// Device Hub's windows on screen, front to back (window server order; no permission needed).
+    static func deviceHubWindowIDs() -> [CGWindowID] {
+        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: deviceHub).map(\.processIdentifier))
+        guard !pids.isEmpty,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return [] }
+        return list.compactMap { info in
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                  info[kCGWindowLayer as String] as? Int == 0,
+                  let bounds = info[kCGWindowBounds as String] as? [String: Double], (bounds["Height"] ?? 0) > 100,
+                  let id = info[kCGWindowNumber as String] as? CGWindowID else { return nil }
+            return id
+        }
+    }
 }
 
 /// Records a device's mirror window in Xcode's Device Hub to a video: a real iPhone's screen can't be recorded
@@ -69,23 +86,6 @@ final class MirrorRecorder: NSObject, MirrorRecording, SCStreamDelegate, SCRecor
         self.url = url
     }
 
-    static let deviceHub = "com.apple.dt.Devices"
-
-    /// Device Hub's windows on screen, front to back (window server order; no permission needed).
-    static func deviceHubWindowIDs() -> [CGWindowID] {
-        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: deviceHub).map(\.processIdentifier))
-        guard !pids.isEmpty,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] else { return [] }
-        return list.compactMap { info in
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
-                  info[kCGWindowLayer as String] as? Int == 0,
-                  let bounds = info[kCGWindowBounds as String] as? [String: Double], (bounds["Height"] ?? 0) > 100,
-                  let id = info[kCGWindowNumber as String] as? CGWindowID else { return nil }
-            return id
-        }
-    }
-
     /// Device Hub's mirror window of a device, once Store.mirror has opened it: the window titled with
     /// its name ("Kitchen Phone – iOS 27.2.1") when the window server says its title (Device Hub's mirrors don't
     /// always); else the frontmost Device Hub window that wasn't there `before` (its windows then, front to back);
@@ -105,9 +105,9 @@ final class MirrorRecorder: NSObject, MirrorRecording, SCStreamDelegate, SCRecor
                 CGRequestScreenCaptureAccess()  // asks once; afterwards it's only in System Settings
                 throw Failure.permission
             }
-            let hub = content.windows.filter { $0.owningApplication?.bundleIdentifier == deviceHub }
+            let hub = content.windows.filter { $0.owningApplication?.bundleIdentifier == MirrorWindow.deviceHub }
             let picked = MirrorWindow.pick(hub.map { MirrorWindow(id: $0.windowID, title: $0.title) }, of: deviceName,
-                                           order: deviceHubWindowIDs(), before: before,
+                                           order: MirrorWindow.deviceHubWindowIDs(), before: before,
                                            waited: Date().timeIntervalSince(started), settle: settle)
             if let picked, let found = hub.first(where: { $0.windowID == picked }) { return found }
             if Date().timeIntervalSince(started) > wait {

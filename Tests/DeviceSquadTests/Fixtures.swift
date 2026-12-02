@@ -156,8 +156,40 @@ final class FakeServices: @unchecked Sendable {
     var startGate: Gate?
     /// The recorders started, newest last.
     private(set) var recorders: [FakeRecorder] = []
+    /// Whether DeviceSquad has the Accessibility permission, to touch a device through its mirror.
+    var touchAllowed = true
+    /// The mirror's window, once it opens: nil when it doesn't.
+    var mirrorWindow: CGWindowID? = 42
+    private var _swipes = 0
+    private var _scrolled = 0
+    /// How far the fake page scrolls for a swipe up (half as far back for a swipe down), as far as `farthest`; a
+    /// swipe whose number is in `jumps` goes that far instead.
+    var step = 150
+    var farthest = Int.max
+    var jumps: [Int: Int] = [:]
+    /// After this swipe the page goes back to the top (it reloads), and from then on scrolls only as far as
+    /// `farthestAfterReload`.
+    var reloadAfter: Int?
+    var farthestAfterReload = Int.max
+    private var _taps: [CGPoint] = []
+    /// Called with how many swipes there have been, after each one.
+    var swiped: ((Int) async -> Void)?
+    /// Why swiping or tapping fails, if it should.
+    var swipeRefusal: String?
+    var tapRefusal: String?
+    /// Whether DeviceSquad's menu is open, asked before each swipe.
+    var menuIsOpen: () -> Bool = { false }
+    private var _menuClosings = 0
+    var menuClosings: Int { lock.withLock { _menuClosings } }
 
     var opened: [URL] { lock.withLock { _opened } }
+    var swipes: Int { lock.withLock { _swipes } }
+    /// How far the fake page has been scrolled, in rows.
+    var scrolled: Int { lock.withLock { _scrolled } }
+    /// Whether it was ever swiped down (scrolled back up).
+    var swipedBack: Bool { lock.withLock { _swipedBack } }
+    private var _swipedBack = false
+    var taps: [CGPoint] { lock.withLock { _taps } }
     var recorded: [(name: String, before: [CGWindowID])] { lock.withLock { _recorded } }
 
     var services: Store.Services {
@@ -172,7 +204,29 @@ final class FakeServices: @unchecked Sendable {
                 let recorder = FakeRecorder(url: url)
                 self.lock.withLock { self.recorders.append(recorder) }
                 return recorder
-            })
+            },
+            canTouch: { _ in self.touchAllowed },
+            mirrorWindow: { _, _ in self.mirrorWindow },
+            swipe: { window, from, to in
+                let count = self.lock.withLock { () -> Int in
+                    self._swipes += 1
+                    let up = from.y > to.y
+                    if !up { self._swipedBack = true }
+                    let by = up ? (self.jumps[self._swipes] ?? self.step) : -self.step / 2
+                    self._scrolled = max(0, min(self.farthest, self._scrolled + by))
+                    if self._swipes == self.reloadAfter {
+                        self._scrolled = 0
+                        self.farthest = self.farthestAfterReload
+                    }
+                    return self._swipes
+                }
+                await self.swiped?(count)
+                return window == self.mirrorWindow ? self.swipeRefusal : "its mirror closed"
+            },
+            tap: { _, at in self.lock.withLock { self._taps.append(at) }; return self.tapRefusal },
+            menuOpen: { self.menuIsOpen() },
+            closeMenu: { self.lock.withLock { self._menuClosings += 1 } },
+            pause: { _ in await Task.yield() })
     }
 }
 
