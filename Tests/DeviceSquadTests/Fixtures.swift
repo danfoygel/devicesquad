@@ -46,6 +46,17 @@ enum Fixtures {
 
     /// Blue Phone (here, on the Wi-Fi), iPad (here, on a cable), Sam’s phone (away).
     static func devices() -> [Device] { DeviceCtl.parseList(listingJSON) }
+
+    /// The top right of a Simulator screenshot in StatusBars: "<device>-<light|dark>-<home|app>-<state>-<level>",
+    /// its battery overridden with `simctl status_bar`.
+    static func statusBar(_ name: String) -> URL {
+        Bundle.module.url(forResource: name, withExtension: "png", subdirectory: "StatusBars")!
+    }
+
+    static var statusBars: [String] {
+        (Bundle.module.urls(forResourcesWithExtension: "png", subdirectory: "StatusBars") ?? [])
+            .map { $0.deletingPathExtension().lastPathComponent }.sorted()
+    }
 }
 
 /// A stand-in for devicectl: answers each command from `answer` and keeps every command it was given. `answer` gets the
@@ -113,14 +124,21 @@ final class Gate: @unchecked Sendable {
 
 extension FakeDeviceCtl {
     /// devicectl as the fixture's devices would answer it: the listing, each udid's lock state from `locks` and what's
-    /// on its clipboard from `clipboards` (the others time out), and anything else from `other`. Lock answers wait for
-    /// `lockGate`, if given.
+    /// on its clipboard from `clipboards` (the others time out), its screen from `screens` (a StatusBars fixture, for
+    /// its battery), and anything else from `other`. Lock answers wait for `lockGate`, if given.
     @discardableResult
     static func fixture(locks: [String: Bool] = ["00008150-A": true], lockGate: Gate? = nil,
-                        clipboards: [String: [[String]]] = [:],
+                        clipboards: [String: [[String]]] = [:], screens: [String: String] = [:],
                         other: @escaping Answer = { _, _ in (0, "", nil) }) -> FakeDeviceCtl {
         let fake = FakeDeviceCtl { args, asked in
             if args.starts(with: ["list", "devices"]) { return (0, "", Fixtures.listingJSON) }
+            if args.starts(with: ["device", "capture", "screenshot"]),
+               let screen = value(of: "--device", in: args).flatMap({ screens[$0] }),
+               let destination = value(of: "--destination", in: args) {
+                try? FileManager.default.copyItem(at: Fixtures.statusBar(screen),
+                                                  to: URL(fileURLWithPath: destination))
+                return (0, "", nil)
+            }
             if args.starts(with: ["device", "info", "lockState"]) {
                 await lockGate?.wait()
                 guard let locked = value(of: "--device", in: args).flatMap({ locks[$0] }) else {
