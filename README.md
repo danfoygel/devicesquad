@@ -66,16 +66,28 @@ If a device isn't listed, pair it with your Mac once: see [Pairing a device](#pa
 
 ### Pairing a device
 
-DeviceSquad lists every iPhone and iPad that Xcode has paired with this Mac. To add a new one, you pair it once, with
-a cable:
+DeviceSquad lists every iPhone and iPad that Xcode has paired with this Mac, and its buttons work on the ones with
+Developer Mode turned on. To set up a new one, you connect it once with a cable:
 
 1. **Plug the device into your Mac** with a USB cable, and unlock it.
 2. **Trust the Mac.** The device asks *Trust This Computer?*: tap **Trust** and enter its passcode. (No prompt? Unplug
    it and plug it in again while it's unlocked.)
 3. **Open Xcode's Devices window**: in Xcode, Window › Devices and Simulators (or Device Hub), and click the device in
-   the list on the left. The first time, Xcode spends a few minutes getting it ready ("Preparing iPhone for
-   development…"); leave it plugged in until that's done.
-4. **Open DeviceSquad's menu.** The device is in the list within a second or two.
+   the list on the left. A device that hasn't been used with Xcode before says **Enable Developer Mode**: that's the
+   next step. (If Xcode starts "Preparing iPhone for development…" instead, Developer Mode is already on: skip to
+   step 5.)
+4. **Turn on Developer Mode** on the device: open **Settings › Privacy & Security**, scroll to the bottom, tap
+   **Developer Mode**, turn it on and tap **Restart**. When it has restarted, unlock it, tap **Turn On** and enter the
+   passcode. (The setting only appears once the device has been plugged into a Mac with Xcode, which is why it comes
+   after step 3.)
+5. **Let Xcode get it ready.** Back in the Devices window, Xcode spends a few minutes preparing the device for
+   development. Leave it plugged in until that's done.
+6. **Open DeviceSquad's menu.** The device is in the list within a second or two.
+
+Without Developer Mode the device is still listed, and DeviceSquad can tell whether it's locked, but **Screenshot**,
+**Long Shot**, **Record**, **Mirror**, **Copy**, **Paste** and **Open URL** don't work: iOS only lets Xcode's
+developer tools onto a device with Developer Mode on. If you turn it off later, the device stays paired, but those
+buttons stop working until you turn it on again.
 
 That's it: you can unplug it now. Whenever it's on the same Wi-Fi as your Mac it has a green dot and every button
 works, no cable needed. (If the Devices window shows a **Connect via network** box for it, make sure it's ticked.)
@@ -86,22 +98,6 @@ too.
 A device can lose its pairing, after some iOS updates or a reset of its Location & Privacy settings. DeviceSquad still
 lists it but says **Doesn't trust this Mac** under its name, and its buttons are greyed out. Do the steps above again
 to pair it back.
-
-#### Developer Mode
-
-The list, last-seen times and the lock work without it, but on iOS 16 and later the buttons (**Screenshot**, **Long
-Shot**, **Record**, **Mirror**, **Copy**, **Paste** and **Open URL**) use Xcode's developer tools on the device,
-which only work once Developer Mode is on. If you've already run an app on the device from Xcode, it's on. Otherwise:
-
-1. **Pair the device first** (above). The Developer Mode setting is hidden until the device has been connected to a
-   Mac with Xcode.
-2. On the device, open **Settings › Privacy & Security**, scroll to the bottom, and tap **Developer Mode**. (Not there?
-   Plug it into the Mac again, open Xcode's Devices window, and look again.)
-3. **Turn on Developer Mode** and tap **Restart**.
-4. After it restarts, unlock it: it asks whether to turn on Developer Mode. Tap **Turn On** and enter the passcode.
-
-To turn it off later, switch off the same setting; the device restarts and the buttons stop working until you turn it
-on again. It stays paired either way.
 
 ### Mirror vs. iPhone Mirroring
 
