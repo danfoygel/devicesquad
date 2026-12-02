@@ -118,16 +118,16 @@ final class MenuTests: XCTestCase {
                        ["On this Mac's Wi-Fi", "On a cable to this Mac", "Xcode can't reach it"])
         XCTAssertEqual(locked.seen(now: Date()), "Now")
 
-        // Locked: Device Hub can mirror it, so Mirror and Record work.
-        XCTAssertEqual(locked.mirror, .init(enabled: true, help: "Show Blue Phone's screen live in Xcode's Device Hub, with Home, Screenshot and Rotate"))
+        // Device Hub mirrors a device whether it's locked or not, so Mirror and Record work either way.
+        XCTAssertEqual(locked.mirror, .init(enabled: true, help: "Show Blue Phone's screen live in Xcode's Device Hub, locked or not: click and drag on it to use it"))
         XCTAssertTrue(locked.record.enabled)
         XCTAssertTrue(locked.record.help.hasPrefix("Record Blue Phone's screen: its mirror in Xcode's Device Hub"))
         XCTAssertTrue(locked.screenshot.enabled)
 
-        // Unlocked: Mirror and Record wait for it to be locked; the rest work.
-        let lockFirst = "Lock iPad first: Device Hub shows its screen only while it's locked"
-        XCTAssertEqual(unlocked.mirror, .init(enabled: false, help: lockFirst))
-        XCTAssertEqual(unlocked.record, .init(enabled: false, help: lockFirst))
+        // Unlocked: everything works, Mirror and Record included.
+        XCTAssertEqual(unlocked.mirror, .init(enabled: true, help: "Show iPad's screen live in Xcode's Device Hub, locked or not: click and drag on it to use it"))
+        XCTAssertTrue(unlocked.record.enabled)
+        XCTAssertTrue(unlocked.record.help.hasPrefix("Record iPad's screen: its mirror in Xcode's Device Hub"))
         XCTAssertEqual(unlocked.screenshot, .init(enabled: true, help: "Take a screenshot of iPad's screen and open it (saved where macOS saves screenshots)"))
         XCTAssertEqual(unlocked.clipboard(.fromDevice), .init(enabled: true, help: "Copy iPad's clipboard to this Mac's clipboard"))
         // Paste and Open URL wait for something on this Mac's clipboard: a link does for both.
@@ -196,7 +196,7 @@ final class MenuTests: XCTestCase {
         pasteboard.releaseGlobally()
     }
 
-    /// Record: Starting waits; Stop works even if the device has been unlocked since.
+    /// Record: Starting waits; Stop works, and Mirror too, after the device has been unlocked.
     func testRecordButton() async {
         let gate = Gate()
         hub.startGate = gate
@@ -211,7 +211,7 @@ final class MenuTests: XCTestCase {
         await store.refresh(force: true)
         let unlocked = row(store, phone)
         XCTAssertEqual(unlocked.record, .init(enabled: true, help: "Stop and save the recording where macOS saves screenshots, then open it"))
-        XCTAssertFalse(unlocked.mirror.enabled)
+        XCTAssertTrue(unlocked.mirror.enabled)
         await store.stopRecording(phone)
     }
 
