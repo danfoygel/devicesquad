@@ -18,6 +18,8 @@ struct FakePage {
     let pixels: [UInt8]
     /// Bars over the page, in screen rows: the page shows through them darkened.
     var overlays: [Range<Int>] = []
+    /// A scroll bar at the screen's right edge, over the page's margin: 40 rows, lower the further it's scrolled.
+    var scrollBar = false
 
     init(height: Int, seed: Int = 1) {
         self.height = height
@@ -25,7 +27,7 @@ struct FakePage {
         for y in 0..<height {
             let band = y / 4
             guard band % 11 != 10 else { continue }  // a blank band now and then, like the space between paragraphs
-            for x in 0..<Self.width {
+            for x in 0..<(Self.width - 12) {  // a blank margin on the right, as pages have
                 let block = x / 10
                 var h = UInt32(truncatingIfNeeded: band &* 7919 &+ block &* 104_729 &+ seed &* 31)
                 h = (h ^ (h >> 13)) &* 0x5bd1e995
@@ -58,7 +60,12 @@ struct FakePage {
                 } else {
                     let i = (pageRow * Self.width + x) * 4
                     let over = overlays.contains { $0.contains(y) }
-                    for c in 0..<3 { out[o + c] = over ? pixels[i + c] / 3 : pixels[i + c] }
+                    let bar = 260 + offset / 20
+                    if scrollBar, (bar..<(bar + 40)).contains(y), (Self.width - 6)..<(Self.width - 2) ~= x {
+                        out[o] = 120; out[o + 1] = 120; out[o + 2] = 120
+                    } else {
+                        for c in 0..<3 { out[o + c] = over ? pixels[i + c] / 3 : pixels[i + c] }
+                    }
                 }
                 out[o + 3] = 255
             }
@@ -174,6 +181,21 @@ final class StitchTests: XCTestCase {
         assertSame(image, page.expected(last: 410))
     }
 
+    /// A scroll bar in every frame, a little lower in each: it's taken out, each row's right edge coming from a frame
+    /// where it's clear.
+    func testScrollBar() {
+        var page = FakePage(height: 800)
+        page.scrollBar = true
+        let offsets = [0, 150, 300, 410]
+        let frames = offsets.map(page.frame(at:))
+        let rows = frames.map { Stitch.rows(of: $0)! }
+        let plan = Stitch.plan(rows)
+        XCTAssertEqual(plan.gaps, 0)
+        assertSame(Stitch.render(plan, frames: frames, rows: rows), page.expected(last: 410))
+        // Without the frames' rows, it's left in.
+        XCTAssertNotEqual(Stitch.render(plan, frames: frames)?.pixels, page.expected(last: 410).pixels)
+    }
+
     /// A frame that didn't move, or went back up, adds nothing.
     func testStillAndBackwards() {
         let page = FakePage(height: 800)
@@ -277,9 +299,16 @@ final class LongShotTests: XCTestCase {
         XCTAssertNil(store.outcome?.warning)
         let path = try XCTUnwrap(store.outcome?.path)
         XCTAssertEqual((path as NSString).deletingLastPathComponent, folder.path)
-        XCTAssertTrue(URL(fileURLWithPath: path).lastPathComponent.hasPrefix("QA iPhone 2"))
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        XCTAssertTrue(name.hasPrefix("QA iPhone 2"))
+        XCTAssertTrue(name.hasSuffix("-tall.png"))
         let image = try XCTUnwrap(Stitch.image(at: path))
         XCTAssertEqual(image.pixels, page.expected(last: 410).pixels)
+        // And beside it, the same cut into screen-sized pages, side by side.
+        XCTAssertEqual(store.outcome?.others, [path.replacingOccurrences(of: "-tall.png", with: "-wide.png")])
+        let wide = try XCTUnwrap(store.outcome?.others.first.flatMap(Stitch.image(at:)))
+        XCTAssertEqual(wide.height, FakePage.screen)
+        XCTAssertEqual(wide.width, FakePage.width * 2)  // 890 rows: two screens of 480
         // It opened the mirror, tapped the status bar to go to the top, and swiped until the page stopped: 0, 150, 300
         // and 410 rows down, then a swipe that didn't move it.
         XCTAssertEqual(hub.opened, [Store.mirrorURL(for: phone)!])
@@ -354,9 +383,17 @@ final class LongShotTests: XCTestCase {
         devicectl()
         let store = makeStore()
         var seen: [Store.LongShot?] = []
-        hub.swiped = { _ in let state = await MainActor.run { store.longShots[self.phone.id] }; seen.append(state) }
+        var dot: [Bool] = []
+        hub.swiped = { _ in
+            let (state, capturing) = await MainActor.run { (store.longShots[self.phone.id], store.capturing) }
+            seen.append(state)
+            dot.append(capturing)
+        }
+        XCTAssertFalse(store.capturing)
         await store.longShot(phone)
         XCTAssertEqual(seen, [.scrolling(frames: 1), .scrolling(frames: 2), .scrolling(frames: 3), .scrolling(frames: 4)])
+        XCTAssertEqual(dot, [true, true, true, true])  // the menubar icon's red dot, all the while
+        XCTAssertFalse(store.capturing)
     }
 
     /// A page no longer than the screen: one screen, and a word that it didn't scroll.
@@ -424,5 +461,95 @@ final class LongShotTests: XCTestCase {
         XCTAssertTrue(blue.longShot.help.hasPrefix("Take a screenshot of the whole page on Blue Phone's screen"))
         let away = DeviceRowState(store: store, device: devices.first { !$0.here }!)
         XCTAssertFalse(away.longShot.enabled)
+    }
+}
+
+/// Cutting a tall picture into screen-sized pages side by side.
+final class RepageTests: XCTestCase {
+    /// Rows with something on them, with blank gaps of `gap` rows starting at each of `gaps`.
+    private func blank(height: Int, gaps: [Int], gap: Int = 30) -> [Bool] {
+        (0..<height).map { y in gaps.contains { (($0)..<($0 + gap)).contains(y) } }
+    }
+
+    private func pages(_ cuts: [Int]) -> [Int] { zip(cuts, cuts.dropFirst()).map { $1 - $0 } }
+
+    /// Each page as full as a gap allows, cut as low in the gap as keeps it clear of what's below; what's left on the
+    /// last page.
+    func testCutsInGaps() {
+        let rows = blank(height: 1000, gaps: [90, 270, 400, 560, 700, 850])
+        XCTAssertEqual(Repage.cuts(blank: rows, screen: 300), [0, 288, 578, 868, 1000])
+    }
+
+    /// Nowhere blank: full screens, cut wherever.
+    func testNoGaps() {
+        XCTAssertEqual(Repage.cuts(blank: Array(repeating: false, count: 1000), screen: 300), [0, 300, 600, 900, 1000])
+    }
+
+    /// Something taller than the gaps allow around it (a photo): the page ends before it rather than cutting it.
+    func testKeepsAPhotoWhole() {
+        // Gaps every 100 rows, except none from 200 to 420: a photo too tall for the page it starts on.
+        let rows = blank(height: 900, gaps: [80, 180, 420, 520, 620, 720, 820], gap: 20)
+        let cuts = Repage.cuts(blank: rows, screen: 300)
+        XCTAssertEqual(cuts.first, 0)
+        XCTAssertEqual(cuts.last, 900)
+        XCTAssertTrue(cuts.contains { (180..<200).contains($0) }, "\(cuts)")  // before the photo
+        XCTAssertFalse(cuts.contains { (200...420).contains($0) }, "\(cuts)")  // not through it
+        for cut in cuts.dropFirst().dropLast() { XCTAssertTrue(rows[cut - 1] && rows[cut], "cut at \(cut) isn't in a gap") }
+        XCTAssertTrue(pages(cuts).allSatisfy { $0 <= 300 })
+    }
+
+    func testShortPicture() {
+        XCTAssertEqual(Repage.cuts(blank: Array(repeating: true, count: 250), screen: 300), [0, 250])
+    }
+
+    func testBlankRows() {
+        var pixels = [UInt8](repeating: 200, count: 100 * 4 * 4)
+        pixels[(1 * 100 + 50) * 4] = 0  // row 1: one dark pixel in the middle
+        pixels[(2 * 100 + 98) * 4] = 0  // row 2: one in the right 5%, where a scroll bar shows
+        pixels[(3 * 100 + 50) * 4] = 205  // row 3: barely different
+        let image = FakePage.image(pixels, width: 100, height: 4)
+        XCTAssertEqual(Repage.blankRows(image), [true, false, true, true])
+    }
+
+    /// Pages side by side at the screen's height, each filled out with the colour of its last row.
+    func testRender() throws {
+        let width = 4, height = 10
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height { for x in 0..<width { pixels[(y * width + x) * 4] = UInt8(y * 10) } }
+        let image = FakePage.image(pixels, width: width, height: height)
+        let wide = try XCTUnwrap(Repage.render(image, cuts: [0, 6, 10], screen: 6))
+        XCTAssertEqual(wide.width, 8)
+        XCTAssertEqual(wide.height, 6)
+        let out = wide.pixels
+        func red(_ x: Int, _ y: Int) -> UInt8 { out[(y * 8 + x) * 4] }
+        XCTAssertEqual((0..<6).map { red(0, $0) }, [0, 10, 20, 30, 40, 50])
+        XCTAssertEqual((0..<6).map { red(5, $0) }, [60, 70, 80, 90, 90, 90])  // rows 6 to 9, then row 9's colour
+    }
+
+    /// The made-up page from the stitching tests, laid out wide: each page is its rows of the tall picture, and the
+    /// pages take every row, in order.
+    func testWideKeepsEverything() throws {
+        let tall = FakePage(height: 800).expected(last: 410)
+        let cuts = Repage.cuts(blank: try XCTUnwrap(Repage.blankRows(tall)), screen: FakePage.screen)
+        XCTAssertEqual(cuts.first, 0)
+        XCTAssertEqual(cuts.last, tall.height)
+        let wide = try XCTUnwrap(Repage.wide(tall, screen: FakePage.screen))
+        XCTAssertEqual(wide.height, FakePage.screen)
+        XCTAssertEqual(wide.width, FakePage.width * (cuts.count - 1))
+        let (a, b) = (tall.pixels, wide.pixels)
+        let rowBytes = FakePage.width * 4
+        for (page, (start, end)) in zip(cuts, cuts.dropFirst()).enumerated() {
+            for y in start..<end {
+                let from = ((y - start) * wide.width + page * FakePage.width) * 4
+                XCTAssertEqual(b[from..<(from + rowBytes)], a[(y * rowBytes)..<((y + 1) * rowBytes)], "row \(y)")
+            }
+        }
+    }
+
+    func testSavedText() {
+        XCTAssertEqual(Store.savedText(["/d/QA iPhone 2026-12-01 at 13.04.05.png"]), "Saved QA iPhone 2026-12-01 at 13.04.05.png")
+        XCTAssertEqual(Store.savedText(["/d/QA iPhone 2026-12-01 at 13.04.05-tall.png", "/d/QA iPhone 2026-12-01 at 13.04.05-wide.png"]),
+                       "Saved QA iPhone 2026-12-01 at 13.04.05-tall.png and -wide.png")
+        XCTAssertEqual(Store.captureName(for: "Pad", at: Date(timeIntervalSince1970: 0), suffix: "-wide", ext: "png").hasSuffix("-wide.png"), true)
     }
 }

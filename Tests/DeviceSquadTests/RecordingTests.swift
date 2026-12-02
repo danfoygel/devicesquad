@@ -110,6 +110,9 @@ final class RecordingTests: XCTestCase {
         await starting.value
         XCTAssertEqual(hub.recorded.count, 1)
         guard case .recording? = store.recording[phone.id] else { return XCTFail("expected a recording") }
+        XCTAssertTrue(store.capturing)  // the menubar icon's red dot
+        await store.stopRecording(phone)
+        XCTAssertFalse(store.capturing)
     }
 
     func testRecordWithoutDeviceHub() async {

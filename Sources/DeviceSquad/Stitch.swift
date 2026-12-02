@@ -82,13 +82,13 @@ enum Stitch {
         return Rows(width: width, height: height, values: values, features: features)
     }
 
-    /// The image's pixels as RGBA, 8 bits each, top row first.
-    private static func rgba(_ image: CGImage) -> [UInt8]? {
+    /// The image's pixels as RGBA, 8 bits each, top row first, in sRGB unless given another colour space.
+    static func rgba(_ image: CGImage, space: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!) -> [UInt8]? {
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bytesPerRow: width * 4, space: space,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
@@ -159,10 +159,14 @@ enum Stitch {
         struct Piece: Equatable {
             let frame: Int
             let rows: Range<Int>
+            /// Which run of overlapping frames it's in: a gap starts a new one, not lined up with the one before.
+            var run = 0
         }
         var pieces: [Piece] = []
         /// Frames that didn't overlap the one before: they're joined with a possible gap.
         var gaps = 0
+        /// The rows of each frame that show the page, between what stays put at the top and bottom.
+        var top = 0, bottom = 0
         var height: Int { pieces.reduce(0) { $0 + $1.rows.count } }
     }
 
@@ -186,33 +190,36 @@ enum Stitch {
                 gaps += 1
             }
         }
-        var plan = Plan(gaps: gaps)
-        var start = 0
+        var plan = Plan(gaps: gaps, top: top, bottom: bottom)
+        var start = 0, run = 0
         for (j, frame) in kept.enumerated() {
+            if j > 0, frame.shift == nil { run += 1 }
             guard j + 1 < kept.count else {
-                plan.pieces.append(.init(frame: frame.frame, rows: start..<height))
+                plan.pieces.append(.init(frame: frame.frame, rows: start..<height, run: run))
                 break
             }
             if let d = kept[j + 1].shift {
                 // The seam: halfway down the overlap, which is rows [top + d, bottom) here and [top, bottom - d) in
                 // the next frame.
                 let seam = (top + d + bottom) / 2
-                plan.pieces.append(.init(frame: frame.frame, rows: start..<seam))
+                plan.pieces.append(.init(frame: frame.frame, rows: start..<seam, run: run))
                 start = seam - d
             } else {
-                plan.pieces.append(.init(frame: frame.frame, rows: start..<bottom))
+                plan.pieces.append(.init(frame: frame.frame, rows: start..<bottom, run: run))
                 start = top
             }
         }
         return plan
     }
 
-    /// Draws the plan's pieces of the frames (all the same size) one under the other.
-    static func render(_ plan: Plan, frames: [CGImage]) -> CGImage? {
+    /// Draws the plan's pieces of the frames (all the same size) one under the other, then takes the scroll bar out
+    /// of the right edge (`clearScrollBar`) when it has the frames' rows to check them against each other.
+    static func render(_ plan: Plan, frames: [CGImage], rows: [Rows]? = nil) -> CGImage? {
         guard let first = frames.first, plan.height > 0 else { return nil }
         let width = first.width, height = plan.height
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: first.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+        let space = first.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         var y = 0
         for piece in plan.pieces where !piece.rows.isEmpty {
@@ -224,12 +231,64 @@ enum Stitch {
                                           height: piece.rows.count))
             y += piece.rows.count
         }
+        if let rows, rows.count == frames.count, let data = context.data {
+            clearScrollBar(data.assumingMemoryBound(to: UInt8.self), plan: plan, frames: frames, rows: rows, space: space)
+        }
         return context.makeImage()
     }
 
-    /// The tall picture from frames saved at these paths, written as a PNG at `to`: its plan, or nil when it couldn't
-    /// be made.
-    static func stitch(_ paths: [String], to path: String) -> Plan? {
+    /// The scroll bar iOS shows at the right edge of the screen while a page scrolls, and for a moment after: it's in
+    /// most frames, a little lower in each, so pieces of it would run down the picture's edge. But each part of the
+    /// page shows in two or three overlapping frames, the scroll bar somewhere else in each, so for every row the
+    /// right edge (the 5% the rows leave out) is taken from the frame where it's plainest: least unlike the pixel
+    /// just left of it, as a page's margin is. Only from frames whose row is otherwise the same as this one's.
+    private static func clearScrollBar(_ out: UnsafeMutablePointer<UInt8>, plan: Plan, frames: [CGImage],
+                                       rows: [Rows], space: CGColorSpace) {
+        let width = frames[0].width, height = frames[0].height
+        let covered = width - width / 20, edge = width - covered + 1  // the edge, and the pixel left of it
+        // Each frame's right edge, every row: `edge` pixels from x = covered - 1.
+        let edges: [[UInt8]] = frames.map { frame in
+            guard let part = frame.cropping(to: CGRect(x: covered - 1, y: 0, width: edge, height: height)),
+                  let pixels = rgba(part, space: space) else { return [] }
+            return pixels
+        }
+        guard edges.allSatisfy({ $0.count == edge * height * 4 }) else { return }
+        // Where each piece's frame sits in the picture: picture row = frame row + offset.
+        var offsets: [Int] = []
+        var y = 0
+        for piece in plan.pieces {
+            offsets.append(y - piece.rows.lowerBound)
+            y += piece.rows.count
+        }
+        func plainness(_ frame: Int, _ row: Int) -> Int {
+            let pixels = edges[frame], at = row * edge * 4
+            var total = 0
+            for x in 1..<edge { for c in 0..<3 { total += abs(Int(pixels[at + x * 4 + c]) - Int(pixels[at + c])) } }
+            return total
+        }
+        for (i, piece) in plan.pieces.enumerated() {
+            for row in piece.rows where (plan.top..<plan.bottom).contains(row) {
+                let at = row + offsets[i]
+                // The same row of the page in the other frames of its run, where they show the page.
+                var best = (frame: piece.frame, row: row, plainness: plainness(piece.frame, row))
+                for (j, other) in plan.pieces.enumerated() where j != i && other.run == piece.run {
+                    let theirs = at - offsets[j]
+                    guard (plan.top..<plan.bottom).contains(theirs),
+                          rowsMatch(rows[piece.frame], row, rows[other.frame], theirs) else { continue }
+                    let plain = plainness(other.frame, theirs)
+                    if plain < best.plainness { best = (other.frame, theirs, plain) }
+                }
+                guard best.frame != piece.frame else { continue }
+                let from = best.row * edge * 4 + 4, to = at * width * 4 + covered * 4
+                edges[best.frame].withUnsafeBufferPointer { source in
+                    (out + to).update(from: source.baseAddress! + from, count: (edge - 1) * 4)
+                }
+            }
+        }
+    }
+
+    /// The tall picture from frames saved at these paths, and its plan; nil when it couldn't be made.
+    static func tall(_ paths: [String]) -> (image: CGImage, plan: Plan)? {
         guard let first = paths.first.flatMap(image(at:)) else { return nil }
         // A frame of another size (the device turned) can't line up with the rest.
         let images = [first] + paths.dropFirst().compactMap(image(at:))
@@ -237,11 +296,21 @@ enum Stitch {
         let rows = images.compactMap(rows(of:))
         guard rows.count == images.count else { return nil }
         let plan = plan(rows)
-        guard let tall = render(plan, frames: images),
-              let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL,
-                                                        UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(out, tall, nil)
-        guard CGImageDestinationFinalize(out) else { return nil }
+        return render(plan, frames: images, rows: rows).map { ($0, plan) }
+    }
+
+    /// The tall picture from frames saved at these paths, written as a PNG at `to`: its plan, or nil when it couldn't
+    /// be made.
+    static func stitch(_ paths: [String], to path: String) -> Plan? {
+        guard let (image, plan) = tall(paths), write(image, to: path) else { return nil }
         return plan
+    }
+
+    /// Writes a picture as a PNG: whether it did.
+    static func write(_ image: CGImage, to path: String) -> Bool {
+        guard let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL,
+                                                        UTType.png.identifier as CFString, 1, nil) else { return false }
+        CGImageDestinationAddImage(out, image, nil)
+        return CGImageDestinationFinalize(out)
     }
 }

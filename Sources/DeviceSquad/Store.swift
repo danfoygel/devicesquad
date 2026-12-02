@@ -34,6 +34,8 @@ final class Store: ObservableObject {
     private var recorders: [String: MirrorRecording] = [:]
     /// The devices a long screenshot is being taken of, by id.
     @Published private(set) var longShots: [String: LongShot] = [:]
+    /// Whether a screenshot, long screenshot or recording is under way: the menubar icon's red dot.
+    var capturing: Bool { !shooting.isEmpty || !longShots.isEmpty || !recording.isEmpty }
     /// The devices a link is being opened on, by id.
     @Published private(set) var opening: Set<String> = []
     /// The devices whose clipboard is being copied or pasted, by id.
@@ -54,6 +56,8 @@ final class Store: ObservableObject {
     /// Where a file was saved, what was done, or why it failed.
     struct Outcome {
         var path: String?
+        /// Other files saved with it: a long screenshot's wide layout.
+        var others: [String] = []
         var note: String?
         var error: String?
         /// Something to know about the file saved: a long screenshot that's only one screen, or has a gap.
@@ -594,15 +598,25 @@ final class Store: ObservableObject {
             await services.pause(1.5)
         }
         longShots[device.id] = .saving
-        let saved = Self.capturePath(for: name, ext: "png", in: folder ?? Self.captureFolder())
-        let shots = frames
-        guard let plan = await Task.detached(operation: { Stitch.stitch(shots, to: saved) }).value else {
+        // Two pictures: the page in one tall column, and the same cut into screen-sized pages side by side.
+        let date = Date(), place = folder ?? Self.captureFolder()
+        let tallPath = Self.capturePath(for: name, at: date, suffix: "-tall", ext: "png", in: place)
+        let widePath = Self.capturePath(for: name, at: date, suffix: "-wide", ext: "png", in: place)
+        let (shots, screen) = (frames, last?.height ?? 0)
+        let made = await Task.detached { () -> (plan: Stitch.Plan, wide: Bool)? in
+            guard let (tall, plan) = Stitch.tall(shots), Stitch.write(tall, to: tallPath) else { return nil }
+            let wide = Repage.wide(tall, screen: screen).map { Stitch.write($0, to: widePath) } ?? false
+            return (plan, wide)
+        }.value
+        guard let made else {
             outcome = Outcome(error: "\(name)'s long screenshot couldn't be put together")
             return
         }
-        outcome = Outcome(path: saved, warning: Self.longShotNote(frames: frames.count, gaps: plan.gaps, name: name,
-                                                                  stopped: stopped))
-        if showFiles { _ = services.open(URL(fileURLWithPath: saved)) }
+        let saved = [tallPath] + (made.wide ? [widePath] : [])
+        outcome = Outcome(path: tallPath, others: Array(saved.dropFirst()),
+                          warning: Self.longShotNote(frames: frames.count, gaps: made.plan.gaps, name: name,
+                                                     stopped: stopped))
+        if showFiles { saved.forEach { _ = services.open(URL(fileURLWithPath: $0)) } }
     }
 
     /// Stops a long screenshot and stitches what it has.
@@ -636,10 +650,23 @@ final class Store: ObservableObject {
 
     nonisolated static func mirrorURL(for device: Device) -> URL? { URL(string: "devices://device/open?id=\(device.id)") }
 
-    /// "<folder>/<Name> 2026-12-01 at 13.04.05.<ext>". Screenshots and recordings both go there.
-    nonisolated static func capturePath(for name: String, at date: Date = Date(), ext: String,
+    /// "<folder>/<Name> 2026-12-01 at 13.04.05<suffix>.<ext>". Screenshots and recordings both go there.
+    nonisolated static func capturePath(for name: String, at date: Date = Date(), suffix: String = "", ext: String,
                                         in folder: String) -> String {
-        folder + "/" + captureName(for: name, at: date, ext: ext)
+        folder + "/" + captureName(for: name, at: date, suffix: suffix, ext: ext)
+    }
+
+    /// "Saved QA iPhone 2026-12-01 at 13.04.05.png"; for files saved together, the first's name and what each of the
+    /// others ends with instead: "Saved QA iPhone 2026-12-01 at 13.04.05-tall.png and -wide.png".
+    nonisolated static func savedText(_ paths: [String]) -> String {
+        let names = paths.map { URL(fileURLWithPath: $0).lastPathComponent }
+        guard let first = names.first else { return "" }
+        guard names.count > 1 else { return "Saved \(first)" }
+        var shared = names.dropFirst().reduce(first) { String($0.commonPrefix(with: $1)) }
+        // Back to the last "-" or space, so each ending is a whole word ("-wide.png", not "ide.png").
+        if let stop = shared.lastIndex(where: { $0 == "-" || $0 == " " }) { shared = String(shared[..<stop]) }
+        let endings = names.dropFirst().map { String($0.dropFirst(shared.count)) }
+        return "Saved \(first) and " + endings.joined(separator: " and ")
     }
 
     /// Where macOS saves screenshots: its screencapture location when that's set and is a folder, else the Desktop.
@@ -652,12 +679,12 @@ final class Store: ObservableObject {
         } ?? NSString(string: "~/Desktop").expandingTildeInPath
     }
 
-    nonisolated static func captureName(for name: String, at date: Date, ext: String) -> String {
+    nonisolated static func captureName(for name: String, at date: Date, suffix: String = "", ext: String) -> String {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
         let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        return "\(safe) \(format.string(from: date)).\(ext)"
+        return "\(safe) \(format.string(from: date))\(suffix).\(ext)"
     }
 
     private func load<T: Decodable>(_ type: T.Type, _ key: String) -> T? {

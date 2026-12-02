@@ -590,7 +590,7 @@ private struct OutcomeLine: View {
                 Spacer(minLength: 0)
             } else if let path {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Saved \(URL(fileURLWithPath: path).lastPathComponent)").font(.caption).foregroundStyle(.secondary)
+                    Text(Store.savedText([path] + outcome.others)).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                     if let warning = outcome.warning {
                         Text(warning).font(.caption).foregroundStyle(.orange)
@@ -599,7 +599,7 @@ private struct OutcomeLine: View {
                 }
                 Spacer(minLength: 0)
                 Button("Show in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                    NSWorkspace.shared.activateFileViewerSelecting(([path] + outcome.others).map { URL(fileURLWithPath: $0) })
                 }
                 .buttonStyle(.link)
                 .font(.caption)

@@ -26,14 +26,15 @@ struct DeviceSquad: App {
     }
 }
 
-/// The menubar icon: an iPhone, with a red dot while a device's screen is being recorded.
+/// The menubar icon: an iPhone, with a red dot while a device's screen is being captured (a screenshot, a long
+/// screenshot or a recording).
 struct MenuLabel: View {
     @EnvironmentObject var store: Store
 
     var body: some View {
-        let recording = !store.recording.isEmpty
-        Image(nsImage: MenuIcon.image(recording: recording))
-            .help(recording ? "DeviceSquad: recording a device's screen" : "DeviceSquad: your iPhones and iPads")
+        let capturing = store.capturing
+        Image(nsImage: MenuIcon.image(recording: capturing))
+            .help(capturing ? "DeviceSquad: capturing a device's screen" : "DeviceSquad: your iPhones and iPads")
     }
 }
 
@@ -71,7 +72,7 @@ enum MenuIcon {
             return true
         }
         image.cacheMode = .never  // redrawn in the menubar's current colour when it switches between light and dark
-        image.accessibilityDescription = "DeviceSquad: recording"
+        image.accessibilityDescription = "DeviceSquad: capturing a screen"
         return image
     }
 }
