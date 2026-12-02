@@ -105,6 +105,31 @@ final class DeviceCtlTests: XCTestCase {
         XCTAssertEqual(failed.failureReason, "it's locked: unlock it")
     }
 
+    /// pasteboard info lists the items and their types, sending none of the data.
+    func testClipboardInfoCommand() async {
+        let fake = FakeDeviceCtl { args, _ in
+            let udid = FakeDeviceCtl.value(of: "--device", in: args)
+            return (0, "", Fixtures.json(udid == "U1" ? """
+                {"result": {"changeCount": 72, "pasteboardName": "general", "items": [
+                  {"index": 0, "flavors": [{"type": "public.utf8-plain-text"}, {"type": "public.plain-text"}]},
+                  {"index": 1, "flavors": [{"type": "public.png"}]}]}}
+                """ : #"{"result": {"changeCount": 0, "pasteboardName": "general", "items": []}}"#))
+        }
+        fake.install()
+        let full = await DeviceCtl.clipboardInfo(udid: "U1")
+        let empty = await DeviceCtl.clipboardInfo(udid: "U2")
+        XCTAssertEqual(full, Clip(items: 2, types: ["public.utf8-plain-text", "public.plain-text"]))
+        XCTAssertEqual(full?.what, "2 items")
+        XCTAssertEqual(empty, Clip(items: 0, types: []))
+        XCTAssertEqual(fake.calls.first, ["device", "pasteboard", "info", "--device", "U1", "--timeout", "20"])
+
+        // No answer, or one without the items, is unknown, not empty.
+        FakeDeviceCtl { _, _ in (1, "ERROR: Operation timed out", nil) }.install()
+        let failed = await DeviceCtl.clipboardInfo(udid: "U1")
+        XCTAssertNil(failed)
+        XCTAssertNil(DeviceCtl.parseClipboardInfo(["result": ["changeCount": 3]]))
+    }
+
     func testOpenURLCommand() async throws {
         let url = try XCTUnwrap(URL(string: "myapp://settings?tab=2"))
         let fake = FakeDeviceCtl { _, _ in (0, "", nil) }

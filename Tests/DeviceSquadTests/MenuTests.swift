@@ -35,8 +35,9 @@ final class MenuTests: XCTestCase {
     }
 
     /// Blue Phone locked, the iPad unlocked, Sam’s phone away.
-    private func listedStore(other: @escaping FakeDeviceCtl.Answer = { _, _ in (0, "", nil) }) async -> Store {
-        FakeDeviceCtl.fixture(locks: [phone.udid: true, pad.udid: false], other: other)
+    private func listedStore(clipboards: [String: [[String]]] = [:],
+                             other: @escaping FakeDeviceCtl.Answer = { _, _ in (0, "", nil) }) async -> Store {
+        FakeDeviceCtl.fixture(locks: [phone.udid: true, pad.udid: false], clipboards: clipboards, other: other)
         let store = makeStore()
         await store.refresh()
         return store
@@ -155,6 +156,17 @@ final class MenuTests: XCTestCase {
         for control in [gone.screenshot, gone.record, gone.mirror, gone.clipboard(.fromDevice), gone.openLink] {
             XCTAssertEqual(control, .init(enabled: false, help: "Xcode can't reach Sam’s phone: wake it and unlock it, check it's on this Mac's Wi-Fi, or plug it in"))
         }
+    }
+    /// Copy follows what's on the device's clipboard: greyed out while it's empty, saying what it would bring when
+    /// there's something, and working while it's unknown.
+    func testCopyFollowsTheDevicesClipboard() async {
+        let store = await listedStore(clipboards: [pad.udid: [], phone.udid: [["public.utf8-plain-text"]]])
+        XCTAssertEqual(row(store, pad).clipboard(.fromDevice),
+                       .init(enabled: false, help: "iPad's clipboard is empty: copy something on it first"))
+        XCTAssertEqual(row(store, phone).clipboard(.fromDevice),
+                       .init(enabled: true, help: "Copy Blue Phone's clipboard to this Mac's clipboard:\ntext"))
+        XCTAssertEqual(row(store, away).clipboard(.fromDevice),
+                       .init(enabled: false, help: "Sam’s phone isn't on the network"))
     }
 
     /// A button that's working shows a spinner and can't be clicked again; the others in its row still work.
