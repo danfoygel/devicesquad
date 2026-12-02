@@ -166,7 +166,7 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(row(store, phone).clipboard(.fromDevice),
                        .init(enabled: true, help: "Copy Blue Phone's clipboard to this Mac's clipboard:\ntext"))
         XCTAssertEqual(row(store, away).clipboard(.fromDevice),
-                       .init(enabled: false, help: "Sam’s phone isn't on the network"))
+                       .init(enabled: false, help: "Xcode can't reach Sam’s phone: wake it and unlock it, check it's on this Mac's Wi-Fi, or plug it in"))
     }
 
     /// A button that's working shows a spinner and can't be clicked again; the others in its row still work.
