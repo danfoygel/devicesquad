@@ -68,7 +68,7 @@ final class MenuTests: XCTestCase {
         for device in [phone, pad, away] {
             let saved = row(store, device)
             XCTAssertFalse(saved.here)
-            XCTAssertEqual(saved.dotHelp, "Looking…")
+            XCTAssertEqual(saved.connectionHelp, "Looking…")
             XCTAssertEqual(saved.lock, .none)
             for control in [saved.screenshot, saved.record, saved.mirror, saved.clipboard(.fromDevice),
                             saved.clipboard(.toDevice), saved.openLink] {
@@ -94,7 +94,7 @@ final class MenuTests: XCTestCase {
     func testRowsOnceEveryAnswerIsIn() async {
         let store = await listedStore()
         let locked = row(store, phone), unlocked = row(store, pad), gone = row(store, away)
-        XCTAssertEqual([locked.dotHelp, unlocked.dotHelp, gone.dotHelp],
+        XCTAssertEqual([locked.connectionHelp, unlocked.connectionHelp, gone.connectionHelp],
                        ["On this Mac's Wi-Fi", "On a cable to this Mac", "Not on the network"])
         XCTAssertEqual(locked.seen(now: Date()), "Now")
 

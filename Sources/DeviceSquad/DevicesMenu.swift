@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// The menubar window: every paired iPhone and iPad at once, then, as the answers come, whether it's on the network
-/// (the dot), whether its screen is locked (a lock), when it was last seen, and for each one that's here a screenshot,
-/// a recording of its mirror, a live mirror of its screen, its clipboard copied to or from this Mac's, or the link on
-/// this Mac's clipboard opened on it (Paste and Open URL are greyed out until this Mac's clipboard has something for
-/// them).
+/// The menubar window: every paired iPhone and iPad at once, then, as the answers come, how it's on the network (Wi-Fi
+/// or a cable), whether its screen is locked (a lock), when it was last seen, and for each one that's here a
+/// screenshot, a recording of its mirror, a live mirror of its screen, its clipboard copied to or from this Mac's, or
+/// the link on this Mac's clipboard opened on it (Paste and Open URL are greyed out until this Mac's clipboard has
+/// something for them).
 /// Right-click a device to rename or hide it. Compact (at the bottom) shows the buttons' icons without their titles. It
 /// asks again each time it opens.
 struct DevicesMenu: View {
@@ -191,7 +191,7 @@ struct DeviceRowState {
         store.seen(device, now: now).map { Format.seen($0, here: here, now: now) } ?? "Never"
     }
 
-    var dotHelp: String {
+    var connectionHelp: String {
         !store.listed ? "Looking…" : device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi"
             : "Not on the network"
     }
@@ -272,7 +272,7 @@ private struct DeviceRow: View {
         let row = DeviceRowState(store: store, device: device)
         GridRow(alignment: .firstTextBaseline) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                dot(row)
+                connection(row)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         if renaming {
@@ -326,19 +326,22 @@ private struct DeviceRow: View {
         }
     }
 
-    /// Green when it's on the network (this Mac's Wi-Fi or a cable), grey when not, a hollow ring until devicectl has
-    /// answered.
-    private func dot(_ row: DeviceRowState) -> some View {
-        Group {
-            if store.listed {
-                Circle().fill(device.here ? Color.green : Color.secondary.opacity(0.4))
-            } else {
+    /// How it's connected: a green plug when it's on a cable to this Mac, green Wi-Fi when it's on this Mac's Wi-Fi, grey
+    /// Wi-Fi struck through when it's not on the network, a hollow ring until devicectl has answered.
+    private func connection(_ row: DeviceRowState) -> some View {
+        ZStack {
+            if !store.listed {
                 Circle().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 1)
+                    .frame(width: 7, height: 7)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+            } else {
+                Image(systemName: device.cable ? "cable.connector" : device.here ? "wifi" : "wifi.slash")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(device.here ? Color.green : Color.secondary.opacity(0.4))
             }
         }
-        .frame(width: 7, height: 7)
-        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-        .help(row.dotHelp)
+        .frame(width: 12)  // the same width whichever it shows, so the names line up
+        .help(row.connectionHelp)
     }
 
     /// A lock when its screen is locked; a spinner while that's being asked of a device that's here.
