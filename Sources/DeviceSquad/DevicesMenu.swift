@@ -105,7 +105,6 @@ struct DevicesMenu: View {
                     Group {
                         Text("Devices")
                         Text("Last seen")
-                        if store.showBattery { Text("Battery") }
                     }
                     .font(.caption).foregroundStyle(.secondary)
                     refreshControls.frame(maxWidth: .infinity, alignment: .trailing)
@@ -114,7 +113,7 @@ struct DevicesMenu: View {
                 if store.problem != nil {
                     // Across the whole table, wrapping to its width rather than widening it.
                     problemText
-                        .gridCellColumns(store.showBattery ? 4 : 3)
+                        .gridCellColumns(3)
                         .gridCellUnsizedAxes(.horizontal)
                 }
                 ForEach(store.shown) { device in
@@ -133,10 +132,6 @@ struct DevicesMenu: View {
             Toggle("Compact", isOn: $store.compact)
                 .toggleStyle(.checkbox)
                 .help("Show the buttons' icons without their titles")
-            Toggle("Battery", isOn: $store.showBattery)
-                .toggleStyle(.checkbox)
-                .help("Show each device's battery, read from its status bar: each time the menu opens it takes a "
-                      + "screenshot, reads the battery from the top of it and deletes it")
             if !store.hidden.isEmpty {
                 Toggle("Show hidden (\(store.hidden.count))", isOn: $store.showHidden)
                     .toggleStyle(.checkbox)
@@ -280,52 +275,6 @@ struct DeviceRowState {
                            : "Nothing on this Mac's clipboard can go to \(title): copy text, a link or an image")
     }
 
-    /// The Battery column (when Battery is ticked): an icon as full as the battery, the percentage, and on hover where
-    /// it came from.
-    struct BatteryCell: Equatable {
-        enum Tint { case plain, faded, green, yellow, red }
-        var symbol: String?
-        var text: String
-        var tint: Tint = .plain
-        var busy = false
-        var help: String
-    }
-
-    func battery(now: Date) -> BatteryCell {
-        let busy = store.readingBatteries.contains(device.id)
-        guard let battery = store.batteries[device.id] else {
-            if busy { return BatteryCell(text: "", busy: true, help: "Reading \(title)'s battery from its status bar") }
-            let help = !store.listed ? "Still looking for \(title)"
-                : here ? "Couldn't see \(title)'s battery: its status bar wasn't showing (the screen is off, or an app hides it)"
-                : "\(title)'s battery hasn't been read: it's read from the status bar while the device is here"
-            return BatteryCell(text: "–", tint: .faded, help: help)
-        }
-        let level = battery.level
-        let symbol = battery.charging ? "battery.100.bolt"
-            : level <= 12 ? "battery.0" : level <= 37 ? "battery.25" : level <= 62 ? "battery.50"
-            : level <= 87 ? "battery.75" : "battery.100"
-        // A reading from more than a few minutes ago is faded: the device is away, or its status bar wasn't showing.
-        let old = now.timeIntervalSince(battery.at) > 300
-        let tint: BatteryCell.Tint = old ? .faded : battery.charging ? .green : battery.lowPower ? .yellow
-            : level <= 20 ? .red : .plain
-        var what = battery.exact ? "\(level)%" : "About \(level)%"
-        if battery.charging { what += ", charging" }
-        if battery.lowPower { what += ", in Low Power Mode" }
-        // "just now", "12m ago", "today 7:06 PM", "on Nov 28, 7:06 PM".
-        var when = Format.seen(battery.at, here: false, now: now)
-        if ["Just", "Today", "Yesterday"].contains(where: when.hasPrefix) {
-            when = when.prefix(1).lowercased() + when.dropFirst()
-        } else if !when.hasSuffix("ago") {
-            when = "on " + when
-        }
-        var help = "\(what)\nRead from \(title)'s status bar \(when)"
-        if !battery.exact {
-            help += "\nMeasured from the battery icon: turn on Battery Percentage on the device for the exact number"
-        }
-        return BatteryCell(symbol: symbol, text: battery.exact ? "\(level)%" : "~\(level)%", tint: tint, busy: busy,
-                           help: help)
-    }
-
     /// Open URL also needs a link on this Mac's clipboard.
     var openLink: Control {
         let busy = store.opening.contains(device.id)
@@ -383,7 +332,6 @@ private struct DeviceRow: View {
             Text(row.seen(now: now))
                 .help(store.seen(device, now: now).map { Format.day.string(from: $0) } ?? "")
                 .frame(minWidth: 60, alignment: .leading)  // "Just now", "12m ago" and "Now" all fit: the width holds
-            if store.showBattery { battery(row) }
             HStack(spacing: 6) {
                 ScreenshotButton(device: device)
                 LongShotButton(device: device)
@@ -433,31 +381,6 @@ private struct DeviceRow: View {
         }
         .frame(width: 12)  // the same width whichever it shows, so the names line up
         .help(row.connectionHelp)
-    }
-
-    /// The battery's icon and percentage; a spinner while it's being read and there's nothing to show yet.
-    private func battery(_ row: DeviceRowState) -> some View {
-        let cell = row.battery(now: now)
-        let color: Color = switch cell.tint {
-        case .plain: .primary
-        case .faded: .secondary
-        case .green: .green
-        case .yellow: .yellow
-        case .red: .red
-        }
-        return HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if let symbol = cell.symbol {
-                Image(systemName: symbol).foregroundStyle(color)
-                Text(cell.text).foregroundStyle(cell.tint == .faded ? Color.secondary : Color.primary)
-                    .monospacedDigit()
-            } else if cell.busy {
-                ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 10, height: 10)
-            } else {
-                Text(cell.text).foregroundStyle(.secondary)
-            }
-        }
-        .frame(minWidth: 70, alignment: .leading)  // "~100%" with its icon: the width holds as readings come
-        .help(cell.help)
     }
 
     /// A lock when its screen is locked; a spinner while that's being asked of a device that's here.

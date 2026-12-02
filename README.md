@@ -42,13 +42,6 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 - **A live mirror.** Click **Mirror** to see the device's screen on your Mac in Xcode's Device Hub, locked or not,
   with Home, Screenshot and Rotate buttons. Click and drag on it to tap and swipe on the device. Handy for demos,
   pairing or a screen share. (How it differs from macOS's iPhone Mirroring is [below](#mirror-vs-iphone-mirroring).)
-- **Battery at a glance (optional).** Tick **Battery** at the bottom of the menu to add a Battery column: how full
-  each device's battery is, and whether it's charging (green) or in Low Power Mode (yellow). devicectl can't ask a
-  device for its battery, so each time the menu opens DeviceSquad takes a screenshot, reads the battery from the top
-  of it, and deletes it: nothing else on the screen is kept. With Battery Percentage turned on in the device's
-  Settings it shows the exact number; otherwise it measures the icon (`~67%`, good to a few percent). A device that's
-  away, or whose status bar wasn't showing (an app hides it, or the screen is off), shows its last reading, faded.
-  Off by default.
 - **Names that make sense.** Right-click a device to rename it ("QA iPhone" instead of "iPhone"), or hide one you
   don't use.
 - **Nothing to set up.** Any iPhone or iPad you've paired with Xcode is already in the list (new device? See
@@ -182,8 +175,7 @@ To look into a long screenshot that came out wrong, `log stream --predicate 'sub
 how each screenshot lined up with the one before, and `defaults write local.devicesquad keepLongShotFrames -bool true`
 keeps every screenshot a long shot takes in a `…-frames` folder next to the picture.
 
-DeviceSquad keeps its state (the last list, last-seen times, nicknames, hidden devices, whether the menu is compact,
-and with Battery ticked each device's last battery reading) in its user defaults
+DeviceSquad keeps its state (the last list, last-seen times, nicknames, hidden devices and whether the menu is compact) in its user defaults
 (`local.devicesquad`).
 
 ### How it works
@@ -197,7 +189,6 @@ Everything comes from `xcrun devicectl`, the same source as Xcode's Device Hub.
 | Screenshot | `xcrun devicectl device capture screenshot --device <udid> --destination <path>` |
 | Copy, Paste | `xcrun devicectl device pasteboard transfer from` (Copy) or `to` (Paste) `--device <udid> --data-policy all-resolved`: all-resolved sends the data itself rather than promises of it, so devicectl exits at once instead of staying to hand it over later |
 | Open URL | `xcrun devicectl device process openURL <url> --device <udid>`, with the link on the Mac's clipboard (a bare `apple.com/…` is taken as https). On a locked device iOS asks for the passcode and devicectl waits, so it waits up to a minute |
-| Battery | `xcrun devicectl device capture screenshot` to a temporary file, deleted once read. Only the top of it is looked at: the battery is the rounded bar at the right end of the status bar, its solid fill (white or black; green while charging, yellow in Low Power Mode, red when low) as long as the level, the rest see-through. The percentage in or beside it, when shown, is read with Vision and used when it agrees with the fill |
 | Mirror | opens `devices://device/open?id=<CoreDevice identifier>` (devicectl's `screenViewingURL`), which Device Hub handles |
 | Long Shot | opens the mirror, taps its status bar (to the top), then takes turns: `devicectl device capture screenshot` (the full-resolution screen) and a slow swipe up the mirror window (mouse events through the login session, with the mirror brought to the front through accessibility and the pointer put back after; holding still before letting go so the page doesn't fling), until a screenshot matches the one before; one that doesn't line up with the one before is taken again a moment later, and if it still doesn't, joined at the distance the other swipes scrolled. The screenshots are lined up by where their rows match and joined halfway down each overlap, so bars floating over the page don't repeat; each row's right edge comes from whichever overlapping screenshot has no scroll bar there. `-wide.png` cuts the tall picture into pages no taller than the screen, choosing the cuts together: each in a row that's blank all the way across (as far from text as the gap allows), each page as full as it can be from the top down, and through something only when a whole screen's height has no gap; shorter pages are filled out with their own background |
 | Record | a real iPhone's screen can't be recorded directly (`devicectl`'s screen-record and Device Hub's Record Screen are for Simulators only), so it opens the mirror, finds its window (titled with the device's name when the window server says so, else the Device Hub window that opened, else the one the mirror URL brought to the front) and records it with ScreenCaptureKit's `SCRecordingOutput` |
