@@ -87,7 +87,8 @@ Developer Mode turned on. To set up a new one, you connect it once with a cable:
 Without Developer Mode the device is still listed, and DeviceSquad can tell whether it's locked, but **Screenshot**,
 **Long Shot**, **Record**, **Mirror**, **Copy**, **Paste** and **Open URL** don't work: iOS only lets Xcode's
 developer tools onto a device with Developer Mode on. If you turn it off later, the device stays paired, but those
-buttons stop working until you turn it on again.
+buttons stop working until you turn it on again. The menu shows this: **Developer Mode is off** in orange under the
+device's name, and those buttons greyed out.
 
 That's it: you can unplug it now. Whenever it's on the same Wi-Fi as your Mac it has a green dot and every button
 works, no cable needed. (If the Devices window shows a **Connect via network** box for it, make sure it's ticked.)
