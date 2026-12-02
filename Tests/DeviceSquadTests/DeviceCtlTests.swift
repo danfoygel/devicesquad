@@ -42,7 +42,7 @@ final class DeviceCtlTests: XCTestCase {
         fake.install()
         let locked = await DeviceCtl.locked(udid: "U1")
         XCTAssertEqual(locked, true)
-        XCTAssertEqual(fake.calls, Array(repeating: ["device", "info", "lockState", "--device", "U1", "--timeout", "20"],
+        XCTAssertEqual(fake.calls, Array(repeating: ["device", "info", "lockState", "--device", "U1", "--timeout", "8"],
                                          count: 2))
 
         let unlocked = FakeDeviceCtl { _, _ in (0, "", ["result": ["passcodeRequired": false]]) }

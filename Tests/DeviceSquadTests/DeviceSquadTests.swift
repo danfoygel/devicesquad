@@ -40,6 +40,47 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertNil(DeviceCtl.date(nil))
     }
 
+    /// A device that no longer trusts this Mac is listed (it isn't here: Xcode can't reach it), however little devicectl
+    /// says about it; a Simulator still isn't. A device whose tunnel is coming up is here.
+    func testUntrustedAndConnecting() throws {
+        let found = DeviceCtl.parseList(Fixtures.json("""
+        {"result": {"devices": [
+          {"identifier": "U-1", "deviceProperties": {"name": "Big Green Phone"},
+           "hardwareProperties": {"udid": "U1", "deviceType": "iPhone"},
+           "connectionProperties": {"pairingState": "unpaired", "transportType": "wired", "tunnelState": "disconnected"}},
+          {"identifier": "U-2", "deviceProperties": {"name": "Odd Simulator"},
+           "hardwareProperties": {"udid": "U2", "reality": "simulated", "deviceType": "iPhone"},
+           "connectionProperties": {"pairingState": "unpaired"}},
+          {"identifier": "U-3", "deviceProperties": {"name": "No reality"},
+           "hardwareProperties": {"udid": "U3", "deviceType": "iPhone"},
+           "connectionProperties": {"pairingState": "paired", "tunnelState": "connected"}},
+          {"identifier": "C-4", "deviceProperties": {"name": "Coming up"},
+           "hardwareProperties": {"udid": "C4", "reality": "physical", "deviceType": "iPhone"},
+           "connectionProperties": {"pairingState": "paired", "tunnelState": "connecting", "transportType": "localNetwork"}}
+        ]}}
+        """))
+        XCTAssertEqual(found.map(\.id), ["U-1", "C-4"])
+        let (untrusted, connecting) = (found[0], found[1])
+        XCTAssertFalse(untrusted.trusted)
+        XCTAssertFalse(untrusted.here)
+        XCTAssertTrue(untrusted.cable)
+        XCTAssertNil(untrusted.model)
+        XCTAssertTrue(connecting.trusted)
+        XCTAssertTrue(connecting.here)
+    }
+
+    /// A device saved before `trusted` was is read back as trusted; one saved since keeps what it was.
+    func testSavedDevicesWithoutTrust() throws {
+        let old = Data(#"[{"id": "A", "udid": "U", "name": "Phone", "here": true, "cable": false}]"#.utf8)
+        let read = try JSONDecoder().decode([Device].self, from: old)
+        XCTAssertEqual(read, [Device(id: "A", udid: "U", name: "Phone", model: nil, here: true, cable: false,
+                                     lastConnection: nil)])
+        XCTAssertTrue(read[0].trusted)
+        let untrusted = Device(id: "B", udid: "V", name: "Pad", model: "iPad", here: false, cable: true,
+                               lastConnection: Date(timeIntervalSince1970: 0), trusted: false)
+        XCTAssertEqual(try JSONDecoder().decode(Device.self, from: JSONEncoder().encode(untrusted)), untrusted)
+    }
+
     func testFailureReasons() {
         XCTAssertEqual(DeviceError(code: 1, output: "ERROR: The device is locked (10003)").reason, "it's locked: unlock it")
         XCTAssertEqual(DeviceError(code: 1, output: "error: Operation timed out").reason,

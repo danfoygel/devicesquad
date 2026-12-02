@@ -32,6 +32,18 @@ enum Fixtures {
 
     static var listingJSON: [String: Any] { json(listing) }
 
+    /// The fixture's listing, but Blue Phone no longer trusts this Mac and is plugged in: devicectl lists it as
+    /// unpaired, without its reality or marketing name.
+    static var untrustedJSON: [String: Any] {
+        json(listing.replacingOccurrences(of: """
+            "hardwareProperties": {"udid": "00008150-A", "reality": "physical", "deviceType": "iPhone", "marketingName": "iPhone 17"},
+               "connectionProperties": {"tunnelState": "disconnected", "transportType": "localNetwork",
+            """, with: """
+            "hardwareProperties": {"udid": "00008150-A", "deviceType": "iPhone"},
+               "connectionProperties": {"tunnelState": "disconnected", "transportType": "wired", "pairingState": "unpaired",
+            """))
+    }
+
     /// Blue Phone (here, on the Wi-Fi), iPad (here, on a cable), Sam’s phone (away).
     static func devices() -> [Device] { DeviceCtl.parseList(listingJSON) }
 }
