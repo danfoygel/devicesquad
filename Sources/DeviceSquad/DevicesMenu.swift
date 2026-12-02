@@ -227,6 +227,20 @@ struct DeviceRowState {
                                   : away)
     }
 
+    /// Long Shot works through the mirror, so like Mirror it waits for the device to be locked.
+    var longShot: Control {
+        switch store.longShots[device.id] {
+        case .scrolling?:
+            return Control(enabled: true, help: "Stop scrolling and save what it has so far")
+        case .starting?, .saving?:
+            return Control(enabled: false, busy: true, help: "Taking a long screenshot of \(title)")
+        case nil:
+            return Control(enabled: here && !unlocked,
+                           help: !here ? away : unlocked ? lockFirst
+                               : "Take a screenshot of the whole page on \(title)'s screen, top to bottom: it scrolls the page through its mirror in Xcode's Device Hub (DeviceSquad needs the Accessibility permission)")
+        }
+    }
+
     var record: Control {
         let state = store.recording[device.id]
         let busy = state == .starting || state == .saving
@@ -324,6 +338,7 @@ private struct DeviceRow: View {
                 .frame(minWidth: 60, alignment: .leading)  // "Just now", "12m ago" and "Now" all fit: the width holds
             HStack(spacing: 6) {
                 ScreenshotButton(device: device)
+                LongShotButton(device: device)
                 RecordButton(device: device)
                 Button {
                     store.mirror(device)
@@ -431,6 +446,34 @@ private struct RecordButton: View {
     private var recording: Bool {
         if case .recording = store.recording[device.id] { return true }
         return false
+    }
+}
+
+/// Long Shot, then Stop with how many screenshots it has while it scrolls.
+private struct LongShotButton: View {
+    @EnvironmentObject var store: Store
+    let device: Device
+
+    var body: some View {
+        let state = store.longShots[device.id]
+        let control = DeviceRowState(store: store, device: device).longShot
+        let frames: Int? = { if case .scrolling(let n) = state { return n } else { return nil } }()
+        Button {
+            if frames != nil {
+                store.stopLongShot(device)
+            } else {
+                Task { await store.longShot(device) }
+            }
+        } label: {
+            // As wide as its widest state, so it lines up with the other rows' Long Shot while it scrolls.
+            Face(icon: frames != nil ? "stop.circle.fill" : "scroll", tint: frames != nil ? .red : nil,
+                 busy: control.busy, icons: ["scroll", "stop.circle.fill"],
+                 titles: ["Long Shot", "Stop · 00"], name: frames != nil ? "Stop" : "Long Shot") {
+                Text(frames.map { "Stop · \($0)" } ?? "Long Shot")
+            }
+        }
+        .disabled(!control.enabled)
+        .help(control.help)
     }
 }
 
@@ -550,8 +593,14 @@ private struct OutcomeLine: View {
                 Text(note).font(.caption).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             } else if let path {
-                Text("Saved \(URL(fileURLWithPath: path).lastPathComponent)").font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Saved \(URL(fileURLWithPath: path).lastPathComponent)").font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                    if let warning = outcome.warning {
+                        Text(warning).font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 Spacer(minLength: 0)
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])

@@ -32,6 +32,8 @@ final class Store: ObservableObject {
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
     private var recorders: [String: MirrorRecording] = [:]
+    /// The devices a long screenshot is being taken of, by id.
+    @Published private(set) var longShots: [String: LongShot] = [:]
     /// The devices a link is being opened on, by id.
     @Published private(set) var opening: Set<String> = []
     /// The devices whose clipboard is being copied or pasted, by id.
@@ -54,6 +56,8 @@ final class Store: ObservableObject {
         var path: String?
         var note: String?
         var error: String?
+        /// Something to know about the file saved: a long screenshot that's only one screen, or has a gap.
+        var warning: String?
         /// The note's symbol.
         var symbol = "doc.on.clipboard"
     }
@@ -61,6 +65,14 @@ final class Store: ObservableObject {
     enum Recording: Equatable {
         case starting
         case recording(since: Date)
+        case saving
+    }
+
+    /// A long screenshot: opening the mirror, then a screenshot and a swipe at a time (how many screenshots so far),
+    /// then stitching them together. Stop stitches what it has.
+    enum LongShot: Equatable {
+        case starting
+        case scrolling(frames: Int)
         case saving
     }
 
@@ -72,14 +84,28 @@ final class Store: ObservableObject {
         /// Opens a URL or file in the app that opens it: whether it did.
         var open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
         /// Device Hub's windows on screen now, front to back.
-        var deviceHubWindows: () -> [CGWindowID] = {
-            if #available(macOS 15.0, *) { return MirrorRecorder.deviceHubWindowIDs() }
-            return []
-        }
+        var deviceHubWindows: () -> [CGWindowID] = MirrorWindow.deviceHubWindowIDs
         /// Starts recording a device's mirror once it's open (its window found by the device's name, and the windows
         /// that were there `before` it opened) to a video at url.
         var record: (_ deviceName: String, _ before: [CGWindowID], _ url: URL) async throws -> MirrorRecording
             = Store.recordMirror
+        /// Whether DeviceSquad may touch a device through its mirror (the Accessibility permission); ask: if not,
+        /// ask for it.
+        var canTouch: (_ ask: Bool) -> Bool = MirrorControl.allowed
+        /// The mirror's window once it's open (by the device's name, and Device Hub's windows before it opened).
+        var mirrorWindow: (_ deviceName: String, _ before: [CGWindowID]) async -> CGWindowID? = {
+            await MirrorControl.window(of: $0, before: $1)
+        }
+        /// A swipe on the mirror, from one point to another as fractions of its window: nil when it swiped, else why not.
+        var swipe: (_ window: CGWindowID, _ from: CGPoint, _ to: CGPoint) async -> String? = MirrorControl.swipe
+        /// A tap on the mirror, at a point as fractions of its window: nil when it tapped, else why not.
+        var tap: (_ window: CGWindowID, _ at: CGPoint) async -> String? = MirrorControl.tap
+        /// Whether DeviceSquad's menu is open, and closing it: a swipe would land on it, and a click on Stop needs it
+        /// left alone.
+        var menuOpen: () -> Bool = { MainActor.assumeIsolated { menuWindow() != nil } }
+        var closeMenu: () -> Void = { MainActor.assumeIsolated { if menuWindow() != nil { statusItemButton()?.performClick(nil) } } }
+        /// Waits a while (the tests don't).
+        var pause: (_ seconds: Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
     }
 
     /// The store the app made, for quitting: a recording going is saved first (AppDelegate).
@@ -489,6 +515,107 @@ final class Store: ObservableObject {
         } catch {
             outcome = Outcome(error: "\(title(device))'s recording didn't save: \(error.localizedDescription)")
         }
+    }
+
+    /// Most screenshots a long screenshot takes: about 30 screens of page.
+    static let longShotFrames = 60
+    /// Where Long Shot swipes on the mirror's window (fractions of it, top left 0, 0): up the middle of the screen,
+    /// clear of the title bar above and the home indicator below. 22% of the window scrolls the page about 40% of
+    /// the screen (iPhone 17), leaving more than half of it overlapping the screenshot before.
+    static let swipeFrom = CGPoint(x: 0.5, y: 0.65)
+    static let swipeTo = CGPoint(x: 0.5, y: 0.43)
+    /// The status bar on the mirror's window, left of the Dynamic Island, by the clock: tapping it scrolls to the top.
+    static let statusBar = CGPoint(x: 0.25, y: 0.1)
+
+    /// A long screenshot of what's on a device's screen, top to bottom, with no hands on the device: its mirror in
+    /// Device Hub (which lets this Mac control it), the page scrolled to the top, then a screenshot and a swipe up at
+    /// a time until the page stops moving (or stopLongShot), stitched into one tall picture saved where macOS saves
+    /// screenshots. Each touch moves the pointer to the mirror for a moment (Device Hub takes only events as if from
+    /// the mouse), so the menu is closed first, and opening it again pauses the scrolling (to click Stop).
+    func longShot(_ device: Device) async {
+        guard longShots[device.id] == nil else { return }
+        let name = title(device)
+        guard services.canTouch(true) else {
+            outcome = Outcome(error: "To scroll \(name), DeviceSquad needs the Accessibility permission: turn it on in System Settings › Privacy & Security › Accessibility, then click Long Shot again (if it's on already, quit and reopen DeviceSquad)")
+            return
+        }
+        longShots[device.id] = .starting
+        defer { longShots[device.id] = nil }
+        outcome = nil
+        let before = services.deviceHubWindows()
+        guard mirror(device) else { return }
+        // The mirror window is titled with the device's own name, not a nickname.
+        let found = await services.mirrorWindow(device.name, before)
+        trace.notice("mirror window \(String(describing: found), privacy: .public) before \(before, privacy: .public)")
+        guard let window = found else {
+            outcome = Outcome(error: "Device Hub's mirror of \(name) didn't open")
+            return
+        }
+        services.closeMenu()
+        await services.pause(2)  // the mirror takes a moment to start showing the screen
+        if let why = await services.tap(window, Self.statusBar) {
+            outcome = Outcome(error: "Couldn't scroll \(name): \(why)")
+            return
+        }
+        await services.pause(1)
+
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("devicesquad-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var frames: [String] = []
+        var last: Stitch.Rows?
+        var stopped: String?  // why it stopped before the end of the page
+        longShots[device.id] = .scrolling(frames: 0)
+        while case .scrolling = longShots[device.id], frames.count < Self.longShotFrames {
+            let path = scratch.appendingPathComponent("\(frames.count).png").path
+            if let error = await DeviceCtl.screenshot(udid: device.udid, to: path) {
+                if frames.isEmpty {
+                    outcome = Outcome(error: "\(name)'s long screenshot: \(error)")
+                    return
+                }
+                stopped = error
+                break  // stitch what it has
+            }
+            let rows = await Task.detached { Stitch.rows(at: path) }.value
+            guard let rows else { break }
+            trace.notice("frame \(frames.count, privacy: .public) same \(last.map { Stitch.same($0, rows) } ?? false, privacy: .public)")
+            if let last, Stitch.same(last, rows) { break }  // the swipe didn't scroll it: the end of the page
+            frames.append(path)
+            last = rows
+            guard case .scrolling = longShots[device.id] else { break }
+            longShots[device.id] = .scrolling(frames: frames.count)
+            // The menu open (to click Stop): wait until it's closed.
+            while services.menuOpen(), case .scrolling = longShots[device.id] { await services.pause(0.3) }
+            guard case .scrolling = longShots[device.id] else { break }
+            if let why = await services.swipe(window, Self.swipeFrom, Self.swipeTo) {
+                stopped = why
+                break
+            }
+            await services.pause(0.5)  // the page settles
+        }
+        longShots[device.id] = .saving
+        let saved = Self.capturePath(for: name, ext: "png", in: folder ?? Self.captureFolder())
+        let shots = frames
+        guard let plan = await Task.detached(operation: { Stitch.stitch(shots, to: saved) }).value else {
+            outcome = Outcome(error: "\(name)'s long screenshot couldn't be put together")
+            return
+        }
+        outcome = Outcome(path: saved, warning: Self.longShotNote(frames: frames.count, gaps: plan.gaps, name: name,
+                                                                  stopped: stopped))
+        if showFiles { _ = services.open(URL(fileURLWithPath: saved)) }
+    }
+
+    /// Stops a long screenshot and stitches what it has.
+    func stopLongShot(_ device: Device) {
+        if case .scrolling = longShots[device.id] { longShots[device.id] = .saving }
+    }
+
+    /// What the menu says under a long screenshot that went wrong in part: nil when it's whole.
+    nonisolated static func longShotNote(frames: Int, gaps: Int, name: String, stopped: String? = nil) -> String? {
+        if let stopped { return "It stopped before the end of the page: \(stopped)" }
+        if frames == 1 { return "\(name) didn't scroll, so it's one screen: is the page longer than the screen?" }
+        if gaps > 0 { return "Saved with \(gaps == 1 ? "a gap" : "\(gaps) gaps"): part of the page changed as it scrolled" }
+        return nil
     }
 
     /// Saves every recording going (when the app quits).

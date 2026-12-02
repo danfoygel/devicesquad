@@ -76,6 +76,14 @@ enum MenuIcon {
     }
 }
 
+/// DeviceSquad's menu, when it's open.
+@MainActor
+func menuWindow() -> NSWindow? {
+    NSApp.windows.first { window in
+        window.isVisible && window.frame.width >= 300 && !String(describing: type(of: window)).contains("StatusBar")
+    }
+}
+
 /// The app's button in the menubar.
 @MainActor
 func statusItemButton() -> NSButton? {

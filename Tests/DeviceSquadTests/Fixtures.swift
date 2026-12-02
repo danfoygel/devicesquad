@@ -156,8 +156,25 @@ final class FakeServices: @unchecked Sendable {
     var startGate: Gate?
     /// The recorders started, newest last.
     private(set) var recorders: [FakeRecorder] = []
+    /// Whether DeviceSquad has the Accessibility permission, to touch a device through its mirror.
+    var touchAllowed = true
+    /// The mirror's window, once it opens: nil when it doesn't.
+    var mirrorWindow: CGWindowID? = 42
+    private var _swipes = 0
+    private var _taps: [CGPoint] = []
+    /// Called with how many swipes there have been, after each one.
+    var swiped: ((Int) async -> Void)?
+    /// Why swiping or tapping fails, if it should.
+    var swipeRefusal: String?
+    var tapRefusal: String?
+    /// Whether DeviceSquad's menu is open, asked before each swipe.
+    var menuIsOpen: () -> Bool = { false }
+    private var _menuClosings = 0
+    var menuClosings: Int { lock.withLock { _menuClosings } }
 
     var opened: [URL] { lock.withLock { _opened } }
+    var swipes: Int { lock.withLock { _swipes } }
+    var taps: [CGPoint] { lock.withLock { _taps } }
     var recorded: [(name: String, before: [CGWindowID])] { lock.withLock { _recorded } }
 
     var services: Store.Services {
@@ -172,7 +189,18 @@ final class FakeServices: @unchecked Sendable {
                 let recorder = FakeRecorder(url: url)
                 self.lock.withLock { self.recorders.append(recorder) }
                 return recorder
-            })
+            },
+            canTouch: { _ in self.touchAllowed },
+            mirrorWindow: { _, _ in self.mirrorWindow },
+            swipe: { window, _, _ in
+                let count = self.lock.withLock { () -> Int in self._swipes += 1; return self._swipes }
+                await self.swiped?(count)
+                return window == self.mirrorWindow ? self.swipeRefusal : "its mirror closed"
+            },
+            tap: { _, at in self.lock.withLock { self._taps.append(at) }; return self.tapRefusal },
+            menuOpen: { self.menuIsOpen() },
+            closeMenu: { self.lock.withLock { self._menuClosings += 1 } },
+            pause: { _ in await Task.yield() })
     }
 }
 
