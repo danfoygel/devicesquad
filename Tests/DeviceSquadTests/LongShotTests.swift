@@ -20,6 +20,8 @@ struct FakePage {
     var overlays: [Range<Int>] = []
     /// A scroll bar at the screen's right edge, over the page's margin: 40 rows, lower the further it's scrolled.
     var scrollBar = false
+    /// Rows of the screen with something pinned over the page (a sticky ad): the same in every frame.
+    var pinned: Range<Int>?
 
     /// margin: the blank columns at the right, where the scroll bar shows (12 is more than the 5% the rows leave
     /// out; a page whose pictures come nearer the edge has less).
@@ -56,7 +58,7 @@ struct FakePage {
             for x in 0..<Self.width {
                 let o = (y * Self.width + x) * 4
                 let pageRow = offset + y - Self.header
-                if y < Self.header || y >= Self.screen - Self.footer {
+                if y < Self.header || y >= Self.screen - Self.footer || pinned?.contains(y) == true {
                     let (r, g, b) = Self.chrome(y, x)
                     out[o] = r; out[o + 1] = g; out[o + 2] = b
                 } else {
@@ -207,6 +209,20 @@ final class StitchTests: XCTestCase {
         let frames = [0, 150, 300, 410].map(page.frame(at:))
         let rows = frames.map { Stitch.rows(of: $0)! }
         assertSame(Stitch.render(Stitch.plan(rows), frames: frames, rows: rows), page.expected(last: 410))
+    }
+
+    /// Something pinned over the page above a translucent bar (a sticky ad over Safari's toolbar, or over a floating
+    /// tab bar): it stays put, but the bar below it shows the page through it, so it isn't among the rows that stay
+    /// put at the bottom. A long swipe still lines up: rows that are the same in the same place in both frames didn't
+    /// move with the page, so they don't count against it.
+    func testPinnedAboveATranslucentBar() {
+        var page = FakePage(height: 1600)
+        page.overlays = [440..<450]
+        page.pinned = 380..<440
+        let (a, b) = (Stitch.rows(of: page.frame(at: 0))!, Stitch.rows(of: page.frame(at: 170))!)
+        XCTAssertEqual(Stitch.fixed([a, b]).bottom, 450)
+        XCTAssertTrue(Stitch.linesUp(a, b))
+        XCTAssertEqual(Stitch.shift(from: a, to: b, top: 60, bottom: 450), 170)
     }
 
     /// A frame that didn't move, or went back up, adds nothing.
