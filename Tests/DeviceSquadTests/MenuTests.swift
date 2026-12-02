@@ -72,7 +72,7 @@ final class MenuTests: XCTestCase {
         let blue = row(store, try XCTUnwrap(store.devices.first { $0.id == phone.id }))
         XCTAssertFalse(blue.here)
         XCTAssertEqual(blue.warning, "Doesn't trust this Mac")
-        XCTAssertEqual(blue.dotHelp, "Doesn't trust this Mac")
+        XCTAssertEqual(blue.connectionHelp, "Doesn't trust this Mac")
         XCTAssertEqual(blue.lock, .none)
         for control in [blue.screenshot, blue.record, blue.mirror, blue.clipboard(.fromDevice), blue.openLink] {
             XCTAssertEqual(control, .init(enabled: false, help: "Blue Phone doesn't trust this Mac: plug it in, unlock it, and pair it again in Xcode's Devices window"))
@@ -88,7 +88,7 @@ final class MenuTests: XCTestCase {
         for device in [phone, pad, away] {
             let saved = row(store, device)
             XCTAssertFalse(saved.here)
-            XCTAssertEqual(saved.dotHelp, "Looking…")
+            XCTAssertEqual(saved.connectionHelp, "Looking…")
             XCTAssertEqual(saved.lock, .none)
             for control in [saved.screenshot, saved.record, saved.mirror, saved.clipboard(.fromDevice),
                             saved.clipboard(.toDevice), saved.openLink] {
@@ -114,7 +114,7 @@ final class MenuTests: XCTestCase {
     func testRowsOnceEveryAnswerIsIn() async {
         let store = await listedStore()
         let locked = row(store, phone), unlocked = row(store, pad), gone = row(store, away)
-        XCTAssertEqual([locked.dotHelp, unlocked.dotHelp, gone.dotHelp],
+        XCTAssertEqual([locked.connectionHelp, unlocked.connectionHelp, gone.connectionHelp],
                        ["On this Mac's Wi-Fi", "On a cable to this Mac", "Xcode can't reach it"])
         XCTAssertEqual(locked.seen(now: Date()), "Now")
 
