@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// Everything the menu shows, filled in as it comes: the devices as last listed (saved, so the menu shows them the
 /// moment it opens), then devicectl's list now (a fraction of a second), then whether each one that's here is locked
-/// (a few seconds). The list is also asked every few minutes in the background, so "last seen" counts the times the
+/// (a few seconds) and whether its clipboard has anything on it (half a second). The list is also asked every few minutes in the background, so "last seen" counts the times the
 /// menu wasn't open.
 @MainActor
 final class Store: ObservableObject {
@@ -36,6 +36,9 @@ final class Store: ObservableObject {
     @Published private(set) var opening: Set<String> = []
     /// The devices whose clipboard is being copied or pasted, by id.
     @Published private(set) var clipping: Set<String> = []
+    /// What's on each device's clipboard, by id: asked of each one that's here when the menu opens (Copy is greyed
+    /// out while it's empty), and updated by Copy and Paste. Missing while unknown, which blocks nothing.
+    @Published private(set) var deviceClipboards: [String: Clip] = [:]
     /// Whether anything on this Mac's clipboard would go to a device (Paste), and the link on it (Open URL): read when
     /// the menu opens and whenever the clipboard changes while it's open.
     @Published private(set) var canPaste = false
@@ -155,15 +158,33 @@ final class Store: ObservableObject {
         }
         locked = [:]
         let here = devices.filter(\.here)
-        await withTaskGroup(of: (String, Bool?).self) { group in
+        // A clipboard keeps its last answer until the new one comes (half a second), so Copy doesn't flicker.
+        deviceClipboards = deviceClipboards.filter { id, _ in here.contains { $0.id == id } }
+        var asking = here.count  // lock answers to come: the spinners go once they're in, whatever the clipboards do
+        if asking == 0 { checkingLocks = false }
+        await withTaskGroup(of: Answer.self) { group in
             for device in here {
-                group.addTask { (device.id, await DeviceCtl.locked(udid: device.udid)) }
+                group.addTask { .locked(device.id, await DeviceCtl.locked(udid: device.udid)) }
+                group.addTask { .clipboard(device.id, await DeviceCtl.clipboardInfo(udid: device.udid)) }
             }
-            for await (id, value) in group {
-                if let value { locked[id] = value }
+            for await answer in group {
+                switch answer {
+                case .locked(let id, let value):
+                    if let value { locked[id] = value }
+                    asking -= 1
+                    if asking == 0 { checkingLocks = false }
+                case .clipboard(let id, let clip):
+                    deviceClipboards[id] = clip
+                }
             }
         }
         refreshed = Date()
+    }
+
+    /// What a device answered while refreshing.
+    private enum Answer {
+        case locked(String, Bool?)
+        case clipboard(String, Clip?)
     }
 
     /// A listing: the devices now, and when each one that's here was seen.
@@ -246,9 +267,11 @@ final class Store: ObservableObject {
             let verb = direction == .fromDevice ? "copy \(name)'s clipboard" : "paste onto \(name)"
             outcome = Outcome(error: "Couldn't \(verb): \(error.reason)")
         case .success(let clip) where clip.items == 0:
+            if direction == .fromDevice { deviceClipboards[device.id] = clip }
             outcome = Outcome(error: direction == .fromDevice ? "\(name)'s clipboard is empty"
                                                               : "Nothing on this Mac's clipboard could go to \(name)")
         case .success(let clip):
+            deviceClipboards[device.id] = clip  // what it has now, either way
             outcome = Outcome(note: direction == .fromDevice ? "Copied \(clip.what) from \(name)'s clipboard to this Mac's"
                                                              : "Pasted \(clip.what) onto \(name)'s clipboard")
         }
