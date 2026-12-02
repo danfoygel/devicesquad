@@ -168,6 +168,12 @@ final class Store: ObservableObject {
 
     /// A listing: the devices now, and when each one that's here was seen.
     private func take(_ found: [Device]) {
+        // devicectl leaves out the model of a device that no longer trusts this Mac: the one it had before stays.
+        let models = Dictionary(devices.compactMap { d in d.model.map { (d.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        let found = found.map { d in
+            d.model != nil ? d : Device(id: d.id, udid: d.udid, name: d.name, model: models[d.id], here: d.here,
+                                        cable: d.cable, lastConnection: d.lastConnection, trusted: d.trusted)
+        }
         devices = found
         for device in found where device.here { lastHere[device.id] = Date() }
         save(found, "devices")

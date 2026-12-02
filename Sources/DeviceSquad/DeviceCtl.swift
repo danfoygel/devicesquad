@@ -11,12 +11,32 @@ struct Device: Codable, Hashable, Identifiable {
     let name: String
     /// "iPhone 17".
     let model: String?
-    /// On the network or a cable now.
+    /// On the network or a cable now, and Xcode can reach it.
     let here: Bool
     /// On a cable to this Mac, not the Wi-Fi.
     let cable: Bool
     /// When CoreDevice last connected to it.
     let lastConnection: Date?
+    /// It still trusts this Mac. A device that has dropped its pairing (after an update, or a reset of its privacy
+    /// settings) stops announcing itself on the Wi-Fi; plugged in, devicectl lists it as unpaired until it's paired
+    /// again.
+    var trusted = true
+}
+
+extension Device {
+    private enum CodingKeys: String, CodingKey {
+        case id, udid, name, model, here, cable, lastConnection, trusted
+    }
+
+    /// A device saved before `trusted` was: trusted.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(String.self, forKey: .id), udid: try c.decode(String.self, forKey: .udid),
+                  name: try c.decode(String.self, forKey: .name), model: try c.decodeIfPresent(String.self, forKey: .model),
+                  here: try c.decode(Bool.self, forKey: .here), cable: try c.decode(Bool.self, forKey: .cable),
+                  lastConnection: try c.decodeIfPresent(Date.self, forKey: .lastConnection),
+                  trusted: try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? true)
+    }
 }
 
 /// devicectl, from Xcode: `xcrun devicectl …` with its JSON output.
@@ -37,16 +57,21 @@ enum DeviceCtl {
             let hardware = d["hardwareProperties"] as? [String: Any] ?? [:]
             let connection = d["connectionProperties"] as? [String: Any] ?? [:]
             let properties = d["deviceProperties"] as? [String: Any] ?? [:]
-            guard hardware["reality"] as? String == "physical",
+            // An unpaired device (one that no longer trusts this Mac, plugged in) comes without its reality or
+            // marketing name; Simulators always say they're simulated.
+            let trusted = connection["pairingState"] as? String != "unpaired"
+            guard (hardware["reality"] as? String ?? (trusted ? nil : "physical")) == "physical",
                   let kind = hardware["deviceType"] as? String, kinds.contains(kind),
                   let udid = hardware["udid"] as? String,
                   let id = d["identifier"] as? String else { return nil }
+            // Connecting: the tunnel is coming up, as it does each time a device is asked something after a while.
             let state = connection["tunnelState"] as? String
             return Device(id: id, udid: udid, name: properties["name"] as? String ?? kind,
                           model: hardware["marketingName"] as? String,
-                          here: state == "connected" || state == "disconnected",
+                          here: trusted && ["connected", "disconnected", "connecting"].contains(state),
                           cable: connection["transportType"] as? String == "wired",
-                          lastConnection: date(connection["lastConnectionDate"] as? String))
+                          lastConnection: date(connection["lastConnectionDate"] as? String),
+                          trusted: trusted)
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
@@ -60,11 +85,13 @@ enum DeviceCtl {
     }
 
     /// Whether a device's screen is locked now (it would need its passcode); nil when it doesn't answer. Asked twice
-    /// if need be: the first ask after the device's tunnel has been idle often fails while the tunnel comes up.
+    /// if need be: the first ask after the device's tunnel has been idle often fails while the tunnel comes up. A
+    /// device that answers does so in a second or two, so each ask gets 8 seconds: under half a minute in all for one
+    /// that doesn't, while its spinner shows.
     static func locked(udid: String) async -> Bool? {
         for _ in 0..<2 {
-            let (code, _, json) = await run(["device", "info", "lockState", "--device", udid, "--timeout", "20"],
-                                            timeout: 40)
+            let (code, _, json) = await run(["device", "info", "lockState", "--device", udid, "--timeout", "8"],
+                                            timeout: 12)
             if code == 0, let value = (json?["result"] as? [String: Any])?["passcodeRequired"] as? Bool {
                 return value
             }
@@ -174,27 +201,41 @@ struct DeviceError: Error, Equatable {
 }
 
 enum Shell {
-    /// Runs a command off the main thread, killed after timeout: (exit status, stdout and stderr).
+    /// Runs a command off the main thread, killed after timeout: (exit status, stdout and stderr). Its output goes to a
+    /// file, not a pipe: reading a pipe waits until every process holding it has closed it, and devicectl can leave
+    /// one behind that does neither, so a pipe could keep this waiting long after devicectl was gone (and the menu's
+    /// spinners with it). A command that ignores being asked to stop is killed outright a few seconds later.
     static func run(_ path: String, _ args: [String], timeout: TimeInterval) async -> (Int32, String) {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .utility).async {
+                let file = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("devicesquad-\(UUID().uuidString).out")
+                defer { try? FileManager.default.removeItem(at: file) }
+                guard FileManager.default.createFile(atPath: file.path, contents: nil),
+                      let output = try? FileHandle(forWritingTo: file) else {
+                    done.resume(returning: (-1, "couldn't make a file for the output"))
+                    return
+                }
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: path)
                 process.arguments = args
-                let pipe = Pipe()
-                process.standardOutput = pipe
-                process.standardError = pipe
+                process.standardOutput = output
+                process.standardError = output
                 process.standardInput = FileHandle.nullDevice
                 do { try process.run() } catch {
+                    try? output.close()
                     done.resume(returning: (-1, error.localizedDescription))
                     return
                 }
-                let kill = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: kill)
-                // Read before waiting, so a big output can't fill the pipe and stall the process.
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                try? output.close()  // the command has its own copy
+                let stop = DispatchWorkItem { if process.isRunning { process.terminate() } }
+                let kill = DispatchWorkItem { if process.isRunning { Darwin.kill(process.processIdentifier, SIGKILL) } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout + 3, execute: kill)
                 process.waitUntilExit()
+                stop.cancel()
                 kill.cancel()
+                let data = (try? Data(contentsOf: file)) ?? Data()
                 done.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
             }
         }

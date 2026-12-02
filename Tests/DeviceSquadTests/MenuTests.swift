@@ -61,6 +61,25 @@ final class MenuTests: XCTestCase {
 
     // MARK: Each row's rules
 
+    /// A device that no longer trusts this Mac: it says so under its name and on hover, and nothing works.
+    func testUntrustedRow() async throws {
+        FakeDeviceCtl { args, _ in
+            args.starts(with: ["list", "devices"]) ? (0, "", Fixtures.untrustedJSON) : (1, "ERROR: Operation timed out", nil)
+        }.install()
+        let store = makeStore()
+        await store.refresh()
+        let blue = row(store, try XCTUnwrap(store.devices.first { $0.id == phone.id }))
+        XCTAssertFalse(blue.here)
+        XCTAssertEqual(blue.warning, "Doesn't trust this Mac")
+        XCTAssertEqual(blue.dotHelp, "Doesn't trust this Mac")
+        XCTAssertEqual(blue.lock, .none)
+        for control in [blue.screenshot, blue.record, blue.mirror, blue.clipboard(.fromDevice), blue.openLink] {
+            XCTAssertEqual(control, .init(enabled: false, help: "Blue Phone doesn't trust this Mac: plug it in, unlock it, and pair it again in Xcode's Devices window"))
+        }
+        XCTAssertNil(row(store, pad).warning)
+        _ = try width(store)   // it draws
+    }
+
     /// The saved list, before devicectl answers: nothing is known to be here, so no button works yet.
     func testRowsBeforeTheListing() async {
         _ = await listedStore()
@@ -72,7 +91,7 @@ final class MenuTests: XCTestCase {
             XCTAssertEqual(saved.lock, .none)
             for control in [saved.screenshot, saved.record, saved.mirror, saved.clipboard(.fromDevice),
                             saved.clipboard(.toDevice), saved.openLink] {
-                XCTAssertEqual(control, .init(enabled: false, help: "\(device.name) isn't on the network"))
+                XCTAssertEqual(control, .init(enabled: false, help: "Still looking for \(device.name)"))
             }
         }
     }
@@ -95,7 +114,7 @@ final class MenuTests: XCTestCase {
         let store = await listedStore()
         let locked = row(store, phone), unlocked = row(store, pad), gone = row(store, away)
         XCTAssertEqual([locked.dotHelp, unlocked.dotHelp, gone.dotHelp],
-                       ["On this Mac's Wi-Fi", "On a cable to this Mac", "Not on the network"])
+                       ["On this Mac's Wi-Fi", "On a cable to this Mac", "Xcode can't reach it"])
         XCTAssertEqual(locked.seen(now: Date()), "Now")
 
         // Locked: Device Hub can mirror it, so Mirror and Record work.
@@ -134,7 +153,7 @@ final class MenuTests: XCTestCase {
 
         // Away: nothing works.
         for control in [gone.screenshot, gone.record, gone.mirror, gone.clipboard(.fromDevice), gone.openLink] {
-            XCTAssertEqual(control, .init(enabled: false, help: "Sam’s phone isn't on the network"))
+            XCTAssertEqual(control, .init(enabled: false, help: "Xcode can't reach Sam’s phone: wake it and unlock it, check it's on this Mac's Wi-Fi, or plug it in"))
         }
     }
 

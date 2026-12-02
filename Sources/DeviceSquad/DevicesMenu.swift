@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The menubar window: every paired iPhone and iPad at once, then, as the answers come, whether it's on the network
+/// The menubar window: every paired iPhone and iPad at once, then, as the answers come, whether Xcode can reach it
 /// (the dot), whether its screen is locked (a lock), when it was last seen, and for each one that's here a screenshot,
 /// a recording of its mirror, a live mirror of its screen, its clipboard copied to or from this Mac's, or the link on
 /// this Mac's clipboard opened on it (Paste and Open URL are greyed out until this Mac's clipboard has something for
@@ -191,18 +191,33 @@ struct DeviceRowState {
         store.seen(device, now: now).map { Format.seen($0, here: here, now: now) } ?? "Never"
     }
 
+    /// Under the model, in orange: why Xcode can't reach a device that's otherwise right there.
+    var warning: String? { device.trusted ? nil : "Doesn't trust this Mac" }
+
     var dotHelp: String {
-        !store.listed ? "Looking…" : device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi"
-            : "Not on the network"
+        if !store.listed { return "Looking…" }
+        if !device.trusted { return "Doesn't trust this Mac" }
+        return device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi" : "Xcode can't reach it"
     }
 
     var lock: Lock {
         if store.locked[device.id] == true { return .locked }
-        if store.checkingLocks && (!store.listed || device.here) && store.locked[device.id] == nil { return .asking }
+        if store.checkingLocks && device.trusted && (!store.listed || device.here) && store.locked[device.id] == nil {
+            return .asking
+        }
         return .none
     }
 
-    private var away: String { "\(title) isn't on the network" }
+    /// Why a device's buttons don't work. Xcode reaches a device over this Mac's Wi-Fi only while it announces
+    /// itself there, which a device that's asleep, or no longer trusts this Mac, doesn't do: being on the same
+    /// network isn't enough.
+    private var away: String {
+        if !store.listed { return "Still looking for \(title)" }
+        if !device.trusted {
+            return "\(title) doesn't trust this Mac: plug it in, unlock it, and pair it again in Xcode's Devices window"
+        }
+        return "Xcode can't reach \(title): wake it and unlock it, check it's on this Mac's Wi-Fi, or plug it in"
+    }
     private var lockFirst: String { "Lock \(title) first: Device Hub shows its screen only while it's locked" }
 
     var screenshot: Control {
@@ -288,7 +303,14 @@ private struct DeviceRow: View {
                         }
                         ZStack { lock(row) }.frame(width: 10)  // always there, even empty: the menu keeps its width as answers come
                     }
-                    Text(row.caption).font(.caption).foregroundStyle(.secondary).fixedSize()
+                    HStack(spacing: 0) {
+                        Text(row.caption).foregroundStyle(.secondary)
+                        if let warning = row.warning {
+                            Text(row.caption.trimmingCharacters(in: .whitespaces).isEmpty ? warning : " · \(warning)")
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .font(.caption).fixedSize()
                 }
             }
             .opacity(row.hidden ? 0.5 : 1)
@@ -326,8 +348,8 @@ private struct DeviceRow: View {
         }
     }
 
-    /// Green when it's on the network (this Mac's Wi-Fi or a cable), grey when not, a hollow ring until devicectl has
-    /// answered.
+    /// Green when Xcode can reach it (over this Mac's Wi-Fi or a cable), grey when not, a hollow ring until devicectl
+    /// has answered.
     private func dot(_ row: DeviceRowState) -> some View {
         Group {
             if store.listed {

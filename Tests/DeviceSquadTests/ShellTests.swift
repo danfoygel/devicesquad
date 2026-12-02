@@ -29,7 +29,25 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(code, SIGTERM)
     }
 
-    /// Its output is read while it runs, so a big one can't fill the pipe and stall it.
+    /// A command that ignores being asked to stop is killed outright a few seconds later.
+    func testKilledIfItIgnoresTheTimeout() async {
+        let started = Date()
+        let (code, _) = await Shell.run("/bin/sh", ["-c", "trap '' TERM; while :; do sleep 0.1; done"], timeout: 0.3)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 6)
+        XCTAssertEqual(code, SIGKILL)
+    }
+
+    /// Something the command left running, holding its output, doesn't keep this waiting once the command is done:
+    /// what kept the menu's spinners going.
+    func testDoesntWaitForWhatTheCommandLeftBehind() async {
+        let started = Date()
+        let (code, out) = await Shell.run("/bin/sh", ["-c", "sleep 5 & echo done"], timeout: 10)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(out, "done\n")
+    }
+
+    /// A big output doesn't stall it.
     func testBigOutput() async {
         let (code, out) = await Shell.run("/bin/sh", ["-c", "head -c 300000 /dev/zero | tr '\\0' a"], timeout: 10)
         XCTAssertEqual(code, 0)

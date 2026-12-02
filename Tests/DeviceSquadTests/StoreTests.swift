@@ -39,6 +39,28 @@ final class StoreTests: XCTestCase {
 
     // MARK: Refreshing
 
+    /// Blue Phone stops trusting this Mac: still listed, with the model it had, not here, and not asked whether it's
+    /// locked (it couldn't answer).
+    func testUntrustedDevice() async throws {
+        devicectl()
+        let store = makeStore()
+        await store.refresh()
+        let fake = FakeDeviceCtl { args, _ in
+            if args.starts(with: ["list", "devices"]) { return (0, "", Fixtures.untrustedJSON) }
+            return (1, "ERROR: Operation timed out", nil)
+        }
+        fake.install()
+        await store.refresh(force: true)
+        let blue = try XCTUnwrap(store.devices.first { $0.id == phone.id })
+        XCTAssertFalse(blue.trusted)
+        XCTAssertFalse(blue.here)
+        XCTAssertEqual(blue.model, "iPhone 17")
+        XCTAssertFalse(fake.calls("device", "info", "lockState").contains { $0.contains(phone.udid) })
+        XCTAssertNil(store.locked[phone.id])
+        // Its last sighting stays: when this app last saw it here.
+        XCTAssertNotNil(store.seen(blue))
+    }
+
     func testRefresh() async {
         let fake = devicectl()
         let store = makeStore()
