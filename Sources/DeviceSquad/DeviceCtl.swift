@@ -21,21 +21,30 @@ struct Device: Codable, Hashable, Identifiable {
     /// settings) stops announcing itself on the Wi-Fi; plugged in, devicectl lists it as unpaired until it's paired
     /// again.
     var trusted = true
+    /// Whether Developer Mode is on (Settings › Privacy & Security). With it off, devicectl lists the device and says
+    /// whether it's locked, but can't take a screenshot or reach its clipboard, and Device Hub can't mirror it.
+    var developerMode = DeveloperMode.enabled
+
+    /// devicectl's developerModeStatus. Unknown: it couldn't ask (the device is away), or didn't say.
+    enum DeveloperMode: String, Codable {
+        case enabled, disabled, unknown
+    }
 }
 
 extension Device {
     private enum CodingKeys: String, CodingKey {
-        case id, udid, name, model, here, cable, lastConnection, trusted
+        case id, udid, name, model, here, cable, lastConnection, trusted, developerMode
     }
 
-    /// A device saved before `trusted` was: trusted.
+    /// A device saved before `trusted` was: trusted. One saved before `developerMode` was: Developer Mode on.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(id: try c.decode(String.self, forKey: .id), udid: try c.decode(String.self, forKey: .udid),
                   name: try c.decode(String.self, forKey: .name), model: try c.decodeIfPresent(String.self, forKey: .model),
                   here: try c.decode(Bool.self, forKey: .here), cable: try c.decode(Bool.self, forKey: .cable),
                   lastConnection: try c.decodeIfPresent(Date.self, forKey: .lastConnection),
-                  trusted: try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? true)
+                  trusted: try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? true,
+                  developerMode: try c.decodeIfPresent(DeveloperMode.self, forKey: .developerMode) ?? .enabled)
     }
 }
 
@@ -71,7 +80,9 @@ enum DeviceCtl {
                           here: trusted && ["connected", "disconnected", "connecting"].contains(state),
                           cable: connection["transportType"] as? String == "wired",
                           lastConnection: date(connection["lastConnectionDate"] as? String),
-                          trusted: trusted)
+                          trusted: trusted,
+                          developerMode: Device.DeveloperMode(rawValue: properties["developerModeStatus"] as? String ?? "")
+                              ?? .unknown)
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }

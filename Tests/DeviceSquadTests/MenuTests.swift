@@ -45,6 +45,14 @@ final class MenuTests: XCTestCase {
 
     private func row(_ store: Store, _ device: Device) -> DeviceRowState { DeviceRowState(store: store, device: device) }
 
+    /// A link on this Mac's clipboard, so Paste and Open URL have something to send.
+    private func copyLink(_ store: Store) {
+        let pasteboard = NSPasteboard(name: .init(suite))
+        pasteboard.clearContents()
+        pasteboard.setString("apple.com/iphone", forType: .string)
+        store.readClipboard()
+    }
+
     /// Draws the menu and says its size: the size the menubar window takes.
     private func draw(_ store: Store, dark: Bool = false) throws -> CGSize {
         let host = NSHostingView(rootView: DevicesMenu().environmentObject(store))
@@ -79,6 +87,55 @@ final class MenuTests: XCTestCase {
         }
         XCTAssertNil(row(store, pad).warning)
         _ = try width(store)   // it draws
+    }
+
+    /// A device with Developer Mode off: it says so under its name and on hover, and nothing works, though it's here
+    /// and it's still asked whether it's locked (that works without Developer Mode).
+    func testDeveloperModeOffRow() async throws {
+        let fake = FakeDeviceCtl { args, _ in
+            if args.starts(with: ["list", "devices"]) { return (0, "", Fixtures.developerModeOffJSON) }
+            if args.starts(with: ["device", "info", "lockState"]) { return (0, "", ["result": ["passcodeRequired": true]]) }
+            return (1, "ERROR: Operation timed out", nil)
+        }
+        fake.install()
+        let store = makeStore()
+        copyLink(store)
+        await store.refresh()
+        let ipad = row(store, try XCTUnwrap(store.devices.first { $0.id == pad.id }))
+        XCTAssertTrue(ipad.here)
+        XCTAssertTrue(ipad.developerModeOff)
+        XCTAssertEqual(ipad.warning, "Developer Mode is off")
+        XCTAssertEqual(ipad.connectionHelp, "On a cable to this Mac")
+        XCTAssertEqual(ipad.lock, .locked)
+        // Its clipboard isn't asked about: that can't work either.
+        XCTAssertFalse(fake.calls("device", "pasteboard").contains { $0.contains(pad.udid) })
+        for control in [ipad.screenshot, ipad.longShot, ipad.record, ipad.mirror, ipad.clipboard(.fromDevice),
+                        ipad.clipboard(.toDevice), ipad.openLink] {
+            XCTAssertEqual(control, .init(enabled: false, help: "iPad has Developer Mode off: turn it on in Settings › Privacy & Security › Developer Mode"))
+        }
+        let blue = row(store, phone)
+        XCTAssertNil(blue.warning)
+        XCTAssertTrue(blue.screenshot.enabled)
+        _ = try width(store)   // it draws
+        _ = try draw(store, dark: true)
+    }
+
+    /// Developer Mode unknown (devicectl didn't say) blocks nothing.
+    func testDeveloperModeUnknownRow() async throws {
+        FakeDeviceCtl { args, _ in
+            args.starts(with: ["list", "devices"]) ? (0, "", Fixtures.developerModeUnknownJSON) : (1, "ERROR: Operation timed out", nil)
+        }.install()
+        let store = makeStore()
+        copyLink(store)
+        await store.refresh()
+        let ipad = row(store, try XCTUnwrap(store.devices.first { $0.id == pad.id }))
+        XCTAssertEqual(ipad.device.developerMode, .unknown)
+        XCTAssertFalse(ipad.developerModeOff)
+        XCTAssertNil(ipad.warning)
+        for control in [ipad.screenshot, ipad.longShot, ipad.record, ipad.mirror, ipad.clipboard(.fromDevice),
+                        ipad.clipboard(.toDevice), ipad.openLink] {
+            XCTAssertTrue(control.enabled, control.help)
+        }
     }
 
     /// The saved list, before devicectl answers: nothing is known to be here, so no button works yet.

@@ -61,6 +61,27 @@ final class StoreTests: XCTestCase {
         XCTAssertNotNil(store.seen(blue))
     }
 
+    /// Whether Developer Mode is on stays what it was while devicectl can't say (unknown), and changes when it does.
+    func testDeveloperModeKeptWhileUnknown() async throws {
+        var listing = Fixtures.developerModeOffJSON
+        FakeDeviceCtl { args, _ in
+            args.starts(with: ["list", "devices"]) ? (0, "", listing) : (1, "ERROR: Operation timed out", nil)
+        }.install()
+        let store = makeStore()
+        await store.refresh()
+        func ipad() throws -> Device { try XCTUnwrap(store.devices.first { $0.id == pad.id }) }
+        XCTAssertEqual(try ipad().developerMode, .disabled)
+        listing = Fixtures.developerModeUnknownJSON
+        await store.refresh(force: true)
+        XCTAssertEqual(try ipad().developerMode, .disabled)
+        XCTAssertEqual(makeStore().devices.first { $0.id == pad.id }?.developerMode, .disabled)   // and it's saved
+        listing = Fixtures.listingJSON
+        await store.refresh(force: true)
+        XCTAssertEqual(try ipad().developerMode, .enabled)
+        // One never known stays unknown.
+        XCTAssertEqual(store.devices.first { $0.id == away.id }?.developerMode, .unknown)
+    }
+
     func testRefresh() async {
         let fake = devicectl()
         let store = makeStore()

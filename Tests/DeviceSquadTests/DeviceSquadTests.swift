@@ -69,15 +69,32 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertTrue(connecting.here)
     }
 
-    /// A device saved before `trusted` was is read back as trusted; one saved since keeps what it was.
+    /// devicectl's developerModeStatus: enabled, disabled, or unknown (also when it says something else, or nothing).
+    func testDeveloperMode() throws {
+        XCTAssertEqual(try devices().map(\.developerMode), [.enabled, .enabled, .unknown])
+        XCTAssertEqual(DeviceCtl.parseList(Fixtures.developerModeOffJSON).map(\.developerMode), [.enabled, .disabled, .unknown])
+        let found = DeviceCtl.parseList(Fixtures.json("""
+        {"result": {"devices": [
+          {"identifier": "M-1", "deviceProperties": {"name": "A"},
+           "hardwareProperties": {"udid": "M1", "reality": "physical", "deviceType": "iPhone"}},
+          {"identifier": "M-2", "deviceProperties": {"name": "B", "developerModeStatus": "sideways"},
+           "hardwareProperties": {"udid": "M2", "reality": "physical", "deviceType": "iPhone"}}
+        ]}}
+        """))
+        XCTAssertEqual(found.map(\.developerMode), [.unknown, .unknown])
+    }
+
+    /// A device saved before `trusted` (or `developerMode`) was is read back as trusted (with Developer Mode on); one
+    /// saved since keeps what it was.
     func testSavedDevicesWithoutTrust() throws {
         let old = Data(#"[{"id": "A", "udid": "U", "name": "Phone", "here": true, "cable": false}]"#.utf8)
         let read = try JSONDecoder().decode([Device].self, from: old)
         XCTAssertEqual(read, [Device(id: "A", udid: "U", name: "Phone", model: nil, here: true, cable: false,
                                      lastConnection: nil)])
         XCTAssertTrue(read[0].trusted)
+        XCTAssertEqual(read[0].developerMode, .enabled)
         let untrusted = Device(id: "B", udid: "V", name: "Pad", model: "iPad", here: false, cable: true,
-                               lastConnection: Date(timeIntervalSince1970: 0), trusted: false)
+                               lastConnection: Date(timeIntervalSince1970: 0), trusted: false, developerMode: .disabled)
         XCTAssertEqual(try JSONDecoder().decode(Device.self, from: JSONEncoder().encode(untrusted)), untrusted)
     }
 
