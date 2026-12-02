@@ -1,8 +1,5 @@
 import AppKit
 import CoreGraphics
-import os
-
-let trace = Logger(subsystem: "local.devicesquad", category: "longshot")
 
 /// Touches on a device through its mirror in Xcode's Device Hub: a paired Mac can control a device it mirrors, and a
 /// mouse drag on the mirror is a finger's swipe on the device. Device Hub takes only events that come as if from the
@@ -144,8 +141,6 @@ enum MirrorControl {
         case .success(let found): spots = found
         }
         let (start, end) = (spots[0], spots[1])
-        let menu = await MainActor.run { menuWindow().map { "\($0.frame) visible \($0.isVisible) alpha \($0.alphaValue) level \($0.level.rawValue)" } ?? "none" }
-        trace.notice("swipe \(start.debugDescription, privacy: .public) -> \(end.debugDescription, privacy: .public) front \(String(describing: front(at: start)), privacy: .public) menu \(menu, privacy: .public)")
         await touch {
             post(.mouseMoved, at: start)
             post(.leftMouseDown, at: start)
@@ -171,7 +166,6 @@ enum MirrorControl {
         case .failure(let refusal): return refusal.rawValue
         case .success(let found): spot = found[0]
         }
-        trace.notice("tap \(spot.debugDescription, privacy: .public)")
         await touch {
             post(.mouseMoved, at: spot)
             post(.leftMouseDown, at: spot)

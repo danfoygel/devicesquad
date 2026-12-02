@@ -26,7 +26,7 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 - **Long screenshots, hands-off.** Click **Long Shot** and DeviceSquad scrolls the page on the device itself, from
   the top to the bottom, taking a screenshot every swipe, then stitches them into one tall picture: a whole settings
   screen, chat or web page, in any app. The status bar and any bars at the top and bottom of the screen appear
-  once. Like Mirror, it needs the device locked; click **Stop** to save what it has so far.
+  once. Click **Stop** to save what it has so far.
 - **Screen recordings of real devices.** Click **Record**, use the app on the phone, click **Stop**: you get an
   `.mp4` on your Mac. Good for bug reports, demos and App Store previews. (Xcode can only record Simulators.)
 - **Move the clipboard both ways.** **Copy** puts the device's clipboard on your Mac's; **Paste** puts your Mac's
@@ -99,7 +99,8 @@ or open DeviceSquad's menu: that pauses the scrolling, so you can click **Stop**
 it stops and saves what it has.
 
 It starts by tapping the status bar, which takes most pages to the top, and stops when a swipe no longer moves the
-page (or after 60 screenshots). If something on the page changes while it scrolls (a video, a carousel), the menu
+page (or after 60 screenshots). It takes about 3½ seconds a screen: each screenshot waits for the page to settle and
+its scroll bar to fade, and the first one for iOS's "viewed remotely" banner to go. If something on the page changes while it scrolls (a video, a carousel), the menu
 says the picture has a gap.
 
 ## Good to know
@@ -145,7 +146,7 @@ Everything comes from `xcrun devicectl`, the same source as Xcode's Device Hub.
 | Copy, Paste | `xcrun devicectl device pasteboard transfer from` (Copy) or `to` (Paste) `--device <udid> --data-policy all-resolved`: all-resolved sends the data itself rather than promises of it, so devicectl exits at once instead of staying to hand it over later |
 | Open URL | `xcrun devicectl device process openURL <url> --device <udid>`, with the link on the Mac's clipboard (a bare `apple.com/…` is taken as https). On a locked device iOS asks for the passcode and devicectl waits, so it waits up to a minute |
 | Mirror | opens `devices://device/open?id=<CoreDevice identifier>` (devicectl's `screenViewingURL`), which Device Hub handles |
-| Long Shot | opens the mirror, taps its status bar (to the top), then takes turns: `devicectl device capture screenshot` (the full-resolution screen; while it's mirrored that's the page, not the lock screen) and a slow swipe up the mirror window (mouse events through the login session, with the mirror brought to the front through accessibility and the pointer put back after; holding still before letting go so the page doesn't fling), until a screenshot matches the one before. The screenshots are lined up by where their rows match and joined halfway down each overlap, so bars floating over the page don't repeat |
+| Long Shot | opens the mirror, taps its status bar (to the top), then takes turns: `devicectl device capture screenshot` (the full-resolution screen) and a slow swipe up the mirror window (mouse events through the login session, with the mirror brought to the front through accessibility and the pointer put back after; holding still before letting go so the page doesn't fling), until a screenshot matches the one before. The screenshots are lined up by where their rows match and joined halfway down each overlap, so bars floating over the page don't repeat |
 | Record | a real iPhone's screen can't be recorded directly (`devicectl`'s screen-record and Device Hub's Record Screen are for Simulators only), so it opens the mirror, finds its window (titled with the device's name when the window server says so, else the Device Hub window that opened, else the one the mirror URL brought to the front) and records it with ScreenCaptureKit's `SCRecordingOutput` |
 
 ## License

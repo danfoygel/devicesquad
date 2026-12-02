@@ -411,7 +411,7 @@ final class LongShotTests: XCTestCase {
                        "Saved with 2 gaps: part of the page changed as it scrolled")
     }
 
-    /// Like Mirror, it waits for the device to be locked (Device Hub mirrors only a locked device).
+    /// Like Mirror, it works locked or not, on a device that's here.
     func testButton() async {
         devicectl()
         let store = makeStore()
@@ -419,6 +419,8 @@ final class LongShotTests: XCTestCase {
         let devices = store.devices
         let blue = DeviceRowState(store: store, device: devices.first { $0.id == phone.id }!)
         XCTAssertTrue(blue.longShot.enabled)  // locked
+        let pad = DeviceRowState(store: store, device: devices.first { $0.name == "iPad" }!)
+        XCTAssertTrue(pad.longShot.enabled)  // not known to be locked
         XCTAssertTrue(blue.longShot.help.hasPrefix("Take a screenshot of the whole page on Blue Phone's screen"))
         let away = DeviceRowState(store: store, device: devices.first { !$0.here }!)
         XCTAssertFalse(away.longShot.enabled)

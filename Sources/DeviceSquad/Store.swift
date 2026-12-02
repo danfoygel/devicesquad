@@ -545,9 +545,7 @@ final class Store: ObservableObject {
         let before = services.deviceHubWindows()
         guard mirror(device) else { return }
         // The mirror window is titled with the device's own name, not a nickname.
-        let found = await services.mirrorWindow(device.name, before)
-        trace.notice("mirror window \(String(describing: found), privacy: .public) before \(before, privacy: .public)")
-        guard let window = found else {
+        guard let window = await services.mirrorWindow(device.name, before) else {
             outcome = Outcome(error: "Device Hub's mirror of \(name) didn't open")
             return
         }
@@ -557,7 +555,9 @@ final class Store: ObservableObject {
             outcome = Outcome(error: "Couldn't scroll \(name): \(why)")
             return
         }
-        await services.pause(1)
+        // iOS shows a "viewed remotely from Mac" banner over the top of the screen as the mirror starts: the first
+        // screenshot, the top of the picture, waits for it to go.
+        await services.pause(4)
 
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("devicesquad-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -578,7 +578,6 @@ final class Store: ObservableObject {
             }
             let rows = await Task.detached { Stitch.rows(at: path) }.value
             guard let rows else { break }
-            trace.notice("frame \(frames.count, privacy: .public) same \(last.map { Stitch.same($0, rows) } ?? false, privacy: .public)")
             if let last, Stitch.same(last, rows) { break }  // the swipe didn't scroll it: the end of the page
             frames.append(path)
             last = rows
@@ -591,7 +590,8 @@ final class Store: ObservableObject {
                 stopped = why
                 break
             }
-            await services.pause(0.5)  // the page settles
+            // The page settles and its scroll bar fades, so it doesn't show down the side of the picture.
+            await services.pause(1.5)
         }
         longShots[device.id] = .saving
         let saved = Self.capturePath(for: name, ext: "png", in: folder ?? Self.captureFolder())

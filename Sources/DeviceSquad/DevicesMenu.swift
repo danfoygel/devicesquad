@@ -223,7 +223,7 @@ struct DeviceRowState {
                                   : away)
     }
 
-    /// Long Shot works through the mirror, so like Mirror it waits for the device to be locked.
+    /// Long Shot works through the mirror, locked or not.
     var longShot: Control {
         switch store.longShots[device.id] {
         case .scrolling?:
@@ -231,8 +231,8 @@ struct DeviceRowState {
         case .starting?, .saving?:
             return Control(enabled: false, busy: true, help: "Taking a long screenshot of \(title)")
         case nil:
-            return Control(enabled: here && !unlocked,
-                           help: !here ? away : unlocked ? lockFirst
+            return Control(enabled: here,
+                           help: !here ? away
                                : "Take a screenshot of the whole page on \(title)'s screen, top to bottom: it scrolls the page through its mirror in Xcode's Device Hub (DeviceSquad needs the Accessibility permission)")
         }
     }
