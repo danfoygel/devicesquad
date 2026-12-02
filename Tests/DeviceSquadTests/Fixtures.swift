@@ -125,13 +125,16 @@ final class Gate: @unchecked Sendable {
 extension FakeDeviceCtl {
     /// devicectl as the fixture's devices would answer it: the listing, each udid's lock state from `locks` and what's
     /// on its clipboard from `clipboards` (the others time out), its screen from `screens` (a StatusBars fixture, for
-    /// its battery), and anything else from `other`. Lock answers wait for `lockGate`, if given.
+    /// its battery; on, unless it's in `asleep`), and anything else from `other`. Lock answers wait for `lockGate`, if given.
     @discardableResult
     static func fixture(locks: [String: Bool] = ["00008150-A": true], lockGate: Gate? = nil,
-                        clipboards: [String: [[String]]] = [:], screens: [String: String] = [:],
+                        clipboards: [String: [[String]]] = [:], screens: [String: String] = [:], asleep: Set<String> = [],
                         other: @escaping Answer = { _, _ in (0, "", nil) }) -> FakeDeviceCtl {
         let fake = FakeDeviceCtl { args, asked in
             if args.starts(with: ["list", "devices"]) { return (0, "", Fixtures.listingJSON) }
+            if args.starts(with: ["device", "info", "displays"]), let udid = value(of: "--device", in: args) {
+                return (0, "", ["result": ["backlightState": asleep.contains(udid) ? "off" : "on"]])
+            }
             if args.starts(with: ["device", "capture", "screenshot"]),
                let screen = value(of: "--device", in: args).flatMap({ screens[$0] }),
                let destination = value(of: "--destination", in: args) {

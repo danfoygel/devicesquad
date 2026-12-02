@@ -97,14 +97,26 @@ final class BatteryTests: XCTestCase {
             }
             return await spy(args, timeout)
         }
-        let battery = await DeviceCtl.battery(udid: phone.udid)
-        XCTAssertEqual(battery?.level, 67)
+        guard case .read(let battery) = await DeviceCtl.battery(udid: phone.udid) else { return XCTFail("no reading") }
+        XCTAssertEqual(battery.level, 67)
         let path = try XCTUnwrap(destination)
         XCTAssertTrue(path.hasPrefix(FileManager.default.temporaryDirectory.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
         // A device that doesn't answer: nothing.
         let none = await DeviceCtl.battery(udid: pad.udid)
-        XCTAssertNil(none)
+        XCTAssertEqual(none, .noAnswer)
+    }
+
+    /// A screen that's off (asleep, or the always-on lock screen, which hides the battery) isn't screenshotted.
+    func testAsleep() async {
+        let fake = FakeDeviceCtl.fixture(screens: [phone.udid: "iphone17-light-home-discharging-67"], asleep: [phone.udid])
+        let read = await DeviceCtl.battery(udid: phone.udid)
+        XCTAssertEqual(read, .asleep)
+        XCTAssertTrue(fake.calls("device", "capture", "screenshot").isEmpty)
+        // A screenshot with no status bar.
+        FakeDeviceCtl.fixture()
+        let blank = await DeviceCtl.battery(udid: phone.udid)
+        XCTAssertEqual(blank, .hidden)
     }
 
     // MARK: The Battery setting
@@ -201,11 +213,30 @@ final class BatteryTests: XCTestCase {
         XCTAssertEqual(read.help, "About 67%\nRead from Blue Phone's status bar just now\nMeasured from the battery icon: turn on Battery Percentage on the device for the exact number")
         // The iPad's screenshot showed no status bar.
         XCTAssertEqual(cell(pad).text, "–")
-        XCTAssertEqual(cell(pad).help, "Couldn't see iPad's battery: its status bar wasn't showing (the screen is off, or an app hides it)")
+        XCTAssertEqual(cell(pad).help, "Couldn't see iPad's battery: its status bar wasn't showing (an app hides it, or a notification covers it)")
         // Half an hour on, faded.
         XCTAssertEqual(cell(phone, at: store.batteries[phone.id]!.at.addingTimeInterval(1800)).tint, .faded)
         // The menu keeps its width as the readings come.
         XCTAssertEqual(try width(store), reading)
+    }
+
+    /// Asleep: it says so, and keeps the last reading (faded once it's old) with why there's no new one.
+    func testAsleepCell() async throws {
+        defaults.set(true, forKey: "showBattery")
+        FakeDeviceCtl.fixture(screens: [phone.udid: "iphone17-light-home-discharging-67"], asleep: [pad.udid])
+        let store = makeStore()
+        await store.refresh()
+        let now = Date()
+        let asleep = DeviceRowState(store: store, device: pad).battery(now: now)
+        XCTAssertEqual(asleep, .init(symbol: "moon.zzz", text: "Asleep", tint: .faded,
+                                     help: "iPad's screen is off, so its battery can't be read: it's read from the status bar, the next time the menu opens with the screen on"))
+        // The phone falls asleep: its reading stays, with why it wasn't read again.
+        FakeDeviceCtl.fixture(asleep: [phone.udid, pad.udid])
+        await store.refresh(force: true)
+        let kept = DeviceRowState(store: store, device: phone).battery(now: now.addingTimeInterval(600))
+        XCTAssertEqual(kept.text, "~67%")
+        XCTAssertEqual(kept.tint, .faded)
+        XCTAssertTrue(kept.help.hasSuffix("\nNow: Blue Phone's screen is off, so its battery can't be read: it's read from the status bar, the next time the menu opens with the screen on"), kept.help)
     }
 
     func testBatteryCellColours() throws {

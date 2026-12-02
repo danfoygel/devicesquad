@@ -43,6 +43,7 @@ final class Store: ObservableObject {
                 Task { await readBatteries() }
             } else {
                 batteries = [:]
+                batteryReads = [:]
                 defaults.removeObject(forKey: "batteries")
             }
         }
@@ -51,6 +52,8 @@ final class Store: ObservableObject {
     @Published private(set) var batteries: [String: Battery] = [:]
     /// The devices whose battery is being read, by id.
     @Published private(set) var readingBatteries: Set<String> = []
+    /// How the last try at each device's battery went, by id (not kept): why there's no new reading, if there isn't.
+    @Published private(set) var batteryReads: [String: DeviceCtl.BatteryRead] = [:]
     @Published private(set) var shooting: Set<String> = []
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
@@ -235,8 +238,8 @@ final class Store: ObservableObject {
                     if asking == 0 { checkingLocks = false }
                 case .clipboard(let id, let clip):
                     deviceClipboards[id] = clip
-                case .battery(let id, let battery):
-                    took(battery, of: id)
+                case .battery(let id, let read):
+                    took(read, of: id)
                 }
             }
         }
@@ -247,7 +250,7 @@ final class Store: ObservableObject {
     private enum Answer {
         case locked(String, Bool?)
         case clipboard(String, Clip?)
-        case battery(String, Battery?)
+        case battery(String, DeviceCtl.BatteryRead)
     }
 
     /// Reads the battery of each device that's here (when Battery is ticked, between refreshes).
@@ -255,17 +258,19 @@ final class Store: ObservableObject {
         guard showBattery, listed, !demo else { return }
         let here = devices.filter { $0.here && !readingBatteries.contains($0.id) }
         readingBatteries.formUnion(here.map(\.id))
-        await withTaskGroup(of: (String, Battery?).self) { group in
+        await withTaskGroup(of: (String, DeviceCtl.BatteryRead).self) { group in
             for device in here { group.addTask { (device.id, await DeviceCtl.battery(udid: device.udid)) } }
-            for await (id, battery) in group { took(battery, of: id) }
+            for await (id, read) in group { took(read, of: id) }
         }
     }
 
-    /// A battery reading: kept unless Battery was turned off meanwhile. None (the status bar wasn't showing) keeps the
-    /// last one, with its time.
-    private func took(_ battery: Battery?, of id: String) {
+    /// A try at a battery: kept unless Battery was turned off meanwhile. No reading (asleep, the status bar wasn't
+    /// showing) keeps the last one, with its time.
+    private func took(_ read: DeviceCtl.BatteryRead, of id: String) {
         readingBatteries.remove(id)
-        guard showBattery, let battery else { return }
+        guard showBattery else { return }
+        batteryReads[id] = read
+        guard case .read(let battery) = read else { return }
         batteries[id] = battery
         save(batteries, "batteries")
     }

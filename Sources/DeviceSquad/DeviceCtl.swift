@@ -107,17 +107,35 @@ enum DeviceCtl {
         return DeviceError(code: code, output: out).reason
     }
 
-    /// The battery as the device's status bar shows it, or nil when it doesn't answer or the status bar isn't showing.
-    /// devicectl can't ask for it, so this takes a screenshot to a file of its own, reads the battery from the status
-    /// bar and deletes the file: nothing else in the picture is kept.
-    static func battery(udid: String) async -> Battery? {
+    /// What reading a device's battery came to.
+    enum BatteryRead: Equatable {
+        case read(Battery)
+        /// Its screen is off (asleep, or the always-on lock screen, which hides the status bar's icons): there's
+        /// nothing to read, so no screenshot is taken.
+        case asleep
+        /// The screenshot showed no battery: an app hides the status bar, or a notification covers it.
+        case hidden
+        case noAnswer
+    }
+
+    /// The battery as the device's status bar shows it. devicectl can't ask for it, so while the screen is on this
+    /// takes a screenshot to a file of its own, reads the battery from the status bar and deletes the file: nothing
+    /// else in the picture is kept.
+    static func battery(udid: String) async -> BatteryRead {
+        let (shown, _, display) = await run(["device", "info", "displays", "--device", udid, "--timeout", "10"],
+                                            timeout: 20)
+        // Unknown (an older devicectl, no answer): the screenshot says.
+        if shown == 0, let state = (display?["result"] as? [String: Any])?["backlightState"] as? String, state != "on" {
+            return .asleep
+        }
         let path = FileManager.default.temporaryDirectory
             .appendingPathComponent("devicesquad-\(UUID().uuidString).png").path
         defer { try? FileManager.default.removeItem(atPath: path) }
         let (code, _, _) = await run(["device", "capture", "screenshot", "--device", udid, "--destination", path,
                                       "--timeout", "20"], timeout: 40)
-        guard code == 0 else { return nil }
-        return await Task.detached(priority: .utility) { StatusBar.battery(inScreenshotAt: path) }.value
+        guard code == 0 else { return .noAnswer }
+        let battery = await Task.detached(priority: .utility) { StatusBar.battery(inScreenshotAt: path) }.value
+        return battery.map { .read($0) } ?? .hidden
     }
 
     /// Which way a clipboard goes: from the device to this Mac (Copy) or from this Mac to the device (Paste).

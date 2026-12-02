@@ -293,11 +293,21 @@ struct DeviceRowState {
 
     func battery(now: Date) -> BatteryCell {
         let busy = store.readingBatteries.contains(device.id)
+        // Why the last try brought no reading, while it's here.
+        let miss: String? = switch here ? store.batteryReads[device.id] : nil {
+        case .asleep?: "\(title)'s screen is off, so its battery can't be read: it's read from the status bar, the next time the menu opens with the screen on"
+        case .hidden?: "Couldn't see \(title)'s battery: its status bar wasn't showing (an app hides it, or a notification covers it)"
+        case .noAnswer?: "\(title) didn't answer when its battery was asked"
+        case .read?, nil: nil
+        }
         guard let battery = store.batteries[device.id] else {
             if busy { return BatteryCell(text: "", busy: true, help: "Reading \(title)'s battery from its status bar") }
+            if store.batteryReads[device.id] == .asleep && here {
+                return BatteryCell(symbol: "moon.zzz", text: "Asleep", tint: .faded, help: miss ?? "")
+            }
             let help = !store.listed ? "Still looking for \(title)"
-                : here ? "Couldn't see \(title)'s battery: its status bar wasn't showing (the screen is off, or an app hides it)"
-                : "\(title)'s battery hasn't been read: it's read from the status bar while the device is here"
+                : miss ?? (here ? "\(title)'s battery hasn't been read yet"
+                                : "\(title)'s battery hasn't been read: it's read from the status bar while the device is here")
             return BatteryCell(text: "–", tint: .faded, help: help)
         }
         let level = battery.level
@@ -322,6 +332,7 @@ struct DeviceRowState {
         if !battery.exact {
             help += "\nMeasured from the battery icon: turn on Battery Percentage on the device for the exact number"
         }
+        if let miss { help += "\nNow: " + miss }
         return BatteryCell(symbol: symbol, text: battery.exact ? "\(level)%" : "~\(level)%", tint: tint, busy: busy,
                            help: help)
     }
