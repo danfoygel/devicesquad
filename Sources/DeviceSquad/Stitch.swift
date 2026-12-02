@@ -135,6 +135,13 @@ enum Stitch {
     /// which a's lower rows best match b's upper ones. Nil when no shift lines them up (they don't overlap, or the
     /// page changed).
     static func shift(from a: Rows, to b: Rows, top: Int, bottom: Int) -> Int? {
+        match(from: a, to: b, top: top, bottom: bottom)?.shift
+    }
+
+    /// The shift at which a's lower rows best match b's upper ones, and the share of rows with something on them that
+    /// differ there; nil when none differs by `limit` or less.
+    static func match(from a: Rows, to b: Rows, top: Int, bottom: Int,
+                      limit: Double = misses) -> (shift: Int, missed: Double)? {
         // Rows compared: b's below its top bars (a translucent navigation bar shows the page blurred), and a's above
         // its bottom bars (a floating tab bar), so the overlap is compared only where both show the page itself.
         let from = max(top, b.height * 22 / 100), to = min(bottom, b.height * 88 / 100)
@@ -149,7 +156,7 @@ enum Stitch {
             let counted = featured[to - d] - featured[from]
             guard counted >= max(3, (to - d - from) / 50) else { continue }
             // No match past this many misses, and no better one than the best so far: stop counting.
-            let allowed = Int(Double(counted) * min(misses, best?.missed ?? misses))
+            let allowed = Int(Double(counted) * min(limit, best?.missed ?? limit))
             var missed = 0
             for y in from..<(to - d) where (a.features[y + d] || b.features[y]) && !rowsMatch(a, y + d, b, y) {
                 missed += 1
@@ -159,7 +166,14 @@ enum Stitch {
             let share = Double(missed) / Double(counted)
             if best == nil || share < best!.missed { best = (d, share) }
         }
-        return best?.shift
+        return best
+    }
+
+    /// How frame b lines up below frame a, for the log: the best shift and the share of rows that differ there, at
+    /// any share.
+    static func bestMatch(_ a: Rows, _ b: Rows) -> (shift: Int, missed: Double)? {
+        let (top, bottom) = fixed([a, b])
+        return match(from: a, to: b, top: top, bottom: bottom, limit: 1)
     }
 
     /// The pieces of each frame that make up the tall picture, top to bottom.

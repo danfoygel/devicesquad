@@ -2,6 +2,11 @@ import AppKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import os
+
+/// What Long Shot did with each screenshot, for looking into one that came out wrong: `log stream --predicate
+/// 'subsystem == "local.devicesquad"'`.
+private let longShotLog = Logger(subsystem: "local.devicesquad", category: "longshot")
 
 /// Everything the menu shows, filled in as it comes: the devices as last listed (saved, so the menu shows them the
 /// moment it opens), then devicectl's list now (a fraction of a second), then whether each one that's here is locked
@@ -583,6 +588,21 @@ final class Store: ObservableObject {
             }
             return .success((path, rows))
         }
+        // The next swipe, once the menu's closed (it's open to click Stop): false when it's stopped, or can't swipe.
+        func advance() async -> Bool {
+            while services.menuOpen(), case .scrolling = longShots[device.id] { await services.pause(0.3) }
+            guard case .scrolling = longShots[device.id] else { return false }
+            if let why = await services.swipe(window, Self.swipeFrom, Self.swipeTo) {
+                stopped = why
+                return false
+            }
+            await services.pause(0.8)  // the page settles (its scroll bar may still show: the stitching takes it out)
+            return true
+        }
+        var kept: [Stitch.Rows] = []  // every screenshot kept, to spot the page going back up
+        // The page went back up (it reloaded, say): the screenshots taken since, swiping on until one lines up below
+        // the last one kept.
+        var catchingUp: [Stitch.Rows]?
         longShots[device.id] = .scrolling(frames: 0)
         scrolling: while case .scrolling = longShots[device.id], frames.count < Self.longShotFrames {
             var shot: (path: String, rows: Stitch.Rows)
@@ -597,29 +617,52 @@ final class Store: ObservableObject {
             case .success(let taken):
                 shot = taken
             }
-            if let last {
+            if let last, var since = catchingUp {
+                if Stitch.linesUp(last, shot.rows) {
+                    longShotLog.notice("screenshot \(count - 1, privacy: .public): back where it was")
+                    catchingUp = nil
+                } else {
+                    let stuck = since.last.map { Stitch.same($0, shot.rows) } ?? false
+                    guard !stuck, since.count < kept.count * 3 + 5 else {
+                        stopped = "the page went back to the top and didn't come back to where it was"
+                        break
+                    }
+                    since.append(shot.rows)
+                    catchingUp = since
+                    guard await advance() else { break }
+                    continue
+                }
+            } else if let last {
                 if Stitch.same(last, shot.rows) { break }  // the swipe didn't scroll it: the end of the page
+                Self.logMatch("screenshot \(count - 1)", last, shot.rows)
                 if !Stitch.linesUp(last, shot.rows) {
-                    // Something in the way, like a notification sliding in: look again in a moment. Failing that,
-                    // it's joined with a gap. (Not from further back up: in Safari that brings its toolbars back,
-                    // and the next screenshot is further off still.)
+                    // Something in the way, like a notification sliding in: look again in a moment. (Not from further
+                    // back up: in Safari that brings its toolbars back, and the next screenshot is further off still.)
                     await services.pause(1.5)
-                    if case .success(let again) = await shoot(), Stitch.linesUp(last, again.rows) { shot = again }
+                    if case .success(let again) = await shoot() {
+                        Self.logMatch("screenshot \(count - 1), taken again", last, again.rows)
+                        if Stitch.linesUp(last, again.rows) { shot = again }
+                    }
+                }
+                if !Stitch.linesUp(last, shot.rows) {
+                    let seen = kept, rows = shot.rows
+                    if await Task.detached(operation: { Self.wentBack(rows, seen: seen) }).value {
+                        // The page is back above what's been taken already (some pages reload every few minutes,
+                        // which takes them back to the top): swipe on, keeping nothing, until it's back where it
+                        // was. Failing that, it's joined with a gap.
+                        longShotLog.notice("screenshot \(count - 1, privacy: .public): the page went back up")
+                        catchingUp = [rows]
+                        guard await advance() else { break }
+                        continue
+                    }
                 }
             }
             frames.append(shot.path)
+            kept.append(shot.rows)
             last = shot.rows
             guard case .scrolling = longShots[device.id] else { break }
             longShots[device.id] = .scrolling(frames: frames.count)
-            // The menu open (to click Stop): wait until it's closed.
-            while services.menuOpen(), case .scrolling = longShots[device.id] { await services.pause(0.3) }
-            guard case .scrolling = longShots[device.id] else { break }
-            if let why = await services.swipe(window, Self.swipeFrom, Self.swipeTo) {
-                stopped = why
-                break
-            }
-            // The page settles. (Its scroll bar may still show: the stitching takes it out.)
-            await services.pause(0.8)
+            guard await advance() else { break }
         }
         longShots[device.id] = .saving
         // Two pictures: the page in one tall column, and the same cut into screen-sized pages side by side.
@@ -636,11 +679,34 @@ final class Store: ObservableObject {
             outcome = Outcome(error: "\(name)'s long screenshot couldn't be put together")
             return
         }
+        if defaults.bool(forKey: "keepLongShotFrames") {
+            // A hidden setting, for looking into a long screenshot that came out wrong: every screenshot it took,
+            // in order (`defaults write local.devicesquad keepLongShotFrames -bool true`).
+            let kept = Self.capturePath(for: name, at: date, suffix: "-frames", ext: "", in: place).dropLast()
+            try? FileManager.default.copyItem(atPath: scratch.path, toPath: String(kept))
+        }
         let saved = [tallPath] + (made.wide ? [widePath] : [])
         outcome = Outcome(path: tallPath, others: Array(saved.dropFirst()),
                           warning: Self.longShotNote(frames: frames.count, gaps: made.plan.gaps, name: name,
                                                      stopped: stopped))
         if showFiles { saved.forEach { _ = services.open(URL(fileURLWithPath: $0)) } }
+    }
+
+    /// Whether a screenshot shows a part of the page above the last one kept (`seen`, in order): the same as, or
+    /// below, one kept before it, or above the last.
+    nonisolated static func wentBack(_ rows: Stitch.Rows, seen: [Stitch.Rows]) -> Bool {
+        guard let last = seen.last else { return false }
+        if Stitch.linesUp(rows, last) { return true }
+        return seen.dropLast().contains { Stitch.same($0, rows) || Stitch.linesUp($0, rows) }
+    }
+
+    /// Logs how a screenshot lined up with the one before.
+    nonisolated static func logMatch(_ what: String, _ last: Stitch.Rows, _ rows: Stitch.Rows) {
+        if let (shift, missed) = Stitch.bestMatch(last, rows) {
+            longShotLog.notice("\(what, privacy: .public): best \(shift) rows down, \(Int(missed * 100))% of rows differ\(missed <= Stitch.misses ? "" : ": doesn't line up", privacy: .public)")
+        } else {
+            longShotLog.notice("\(what, privacy: .public): no overlap at all")
+        }
     }
 
     /// Stops a long screenshot and stitches what it has.

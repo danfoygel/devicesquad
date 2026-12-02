@@ -470,6 +470,43 @@ final class LongShotTests: XCTestCase {
         XCTAssertFalse(hub.swipedBack)
     }
 
+    /// devicectl's screenshots of a page of this height, scrolled as the fake mirror says.
+    private func devicectl(page: FakePage) {
+        let hub = hub!
+        FakeDeviceCtl.fixture { args, _ in
+            if let path = FakeDeviceCtl.value(of: "--destination", in: args) {
+                FakePage.write(page.frame(at: min(hub.scrolled, page.height - FakePage.shown)), to: path)
+            }
+            return (0, "", nil)
+        }
+    }
+
+    /// The page goes back to the top partway (it reloads, as some do every few minutes): nothing from then on is
+    /// kept until it's scrolled back to where it was, so the picture is the page once, top to bottom.
+    func testPageGoesBackToTheTop() async throws {
+        let page = FakePage(height: 1100)
+        hub.reloadAfter = 3  // at 0, 150 and 300, then back to 0
+        devicectl(page: page)
+        let store = makeStore()
+        await store.longShot(phone)
+        XCTAssertNil(store.outcome?.warning)
+        XCTAssertEqual(try XCTUnwrap(store.outcome?.path.flatMap(Stitch.image(at:))).pixels,
+                       page.expected(last: page.height - FakePage.shown).pixels)
+    }
+
+    /// Back at the top, it never gets back down to where it was: it saves what it had, and says why it stopped.
+    func testPageGoesBackAndStaysUp() async throws {
+        let page = FakePage(height: 1100)
+        hub.reloadAfter = 3
+        hub.farthestAfterReload = 200
+        devicectl(page: page)
+        let store = makeStore()
+        await store.longShot(phone)
+        XCTAssertEqual(store.outcome?.warning,
+                       "It stopped before the end of the page: the page went back to the top and didn't come back to where it was")
+        XCTAssertEqual(try XCTUnwrap(store.outcome?.path.flatMap(Stitch.image(at:))).pixels, page.expected(last: 300).pixels)
+    }
+
     /// A page no longer than the screen: one screen, and a word that it didn't scroll.
     func testDoesNotScroll() async throws {
         let page = page

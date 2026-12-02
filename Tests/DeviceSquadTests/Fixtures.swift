@@ -167,6 +167,10 @@ final class FakeServices: @unchecked Sendable {
     var step = 150
     var farthest = Int.max
     var jumps: [Int: Int] = [:]
+    /// After this swipe the page goes back to the top (it reloads), and from then on scrolls only as far as
+    /// `farthestAfterReload`.
+    var reloadAfter: Int?
+    var farthestAfterReload = Int.max
     private var _taps: [CGPoint] = []
     /// Called with how many swipes there have been, after each one.
     var swiped: ((Int) async -> Void)?
@@ -210,6 +214,10 @@ final class FakeServices: @unchecked Sendable {
                     if !up { self._swipedBack = true }
                     let by = up ? (self.jumps[self._swipes] ?? self.step) : -self.step / 2
                     self._scrolled = max(0, min(self.farthest, self._scrolled + by))
+                    if self._swipes == self.reloadAfter {
+                        self._scrolled = 0
+                        self.farthest = self.farthestAfterReload
+                    }
                     return self._swipes
                 }
                 await self.swiped?(count)

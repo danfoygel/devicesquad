@@ -105,7 +105,9 @@ page (or after 100 screenshots). Each swipe scrolls about a third of a screen, a
 seconds, so a long web page takes a minute or two; the first screenshot waits for iOS's "viewed remotely" banner to
 go. A screenshot that doesn't line up with the one before (a notification slid over it) is taken again a moment
 later. If something on the page changes while it scrolls (an ad, a video, a carousel), the screenshot is joined where
-the swipes before it lined up, and the menu says the picture may have a gap.
+the swipes before it lined up, and the menu says the picture may have a gap. Some pages reload every few minutes, which
+takes them back to the top: Long Shot notices, scrolls back down to where it was without keeping anything, and
+carries on.
 
 ## Good to know
 
@@ -134,6 +136,10 @@ To check the layout without clicking, `DeviceSquad.app/Contents/MacOS/DeviceSqua
 with your real devices to `loading.png`, `menu.png`, `menu-dark.png` and `menu-live.png`, then quits. Add `--demo` to
 draw made-up devices instead (`demo.png`, `demo-dark.png`, `demo-recording.png`, `demo-compact.png`): that's how the screenshots in
 `docs/` are made.
+
+To look into a long screenshot that came out wrong, `log stream --predicate 'subsystem == "local.devicesquad"'` shows
+how each screenshot lined up with the one before, and `defaults write local.devicesquad keepLongShotFrames -bool true`
+keeps every screenshot a long shot takes in a `…-frames` folder next to the picture.
 
 DeviceSquad keeps its state (the last list, last-seen times, nicknames, hidden devices and whether the menu is compact) in its user defaults
 (`local.devicesquad`).
