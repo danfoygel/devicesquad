@@ -200,7 +200,10 @@ final class Store: ObservableObject {
         await withTaskGroup(of: Answer.self) { group in
             for device in here {
                 group.addTask { .locked(device.id, await DeviceCtl.locked(udid: device.udid)) }
-                group.addTask { .clipboard(device.id, await DeviceCtl.clipboardInfo(udid: device.udid)) }
+                // With Developer Mode off its clipboard can't be read (nor copied): it isn't asked.
+                if device.developerMode != .disabled {
+                    group.addTask { .clipboard(device.id, await DeviceCtl.clipboardInfo(udid: device.udid)) }
+                }
             }
             for await answer in group {
                 switch answer {
@@ -224,11 +227,17 @@ final class Store: ObservableObject {
 
     /// A listing: the devices now, and when each one that's here was seen.
     private func take(_ found: [Device]) {
-        // devicectl leaves out the model of a device that no longer trusts this Mac: the one it had before stays.
-        let models = Dictionary(devices.compactMap { d in d.model.map { (d.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        // devicectl leaves out the model of a device that no longer trusts this Mac: the one it had before stays. So
+        // does whether Developer Mode is on, when devicectl couldn't say (the device is away).
+        let before = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let found = found.map { d in
-            d.model != nil ? d : Device(id: d.id, udid: d.udid, name: d.name, model: models[d.id], here: d.here,
-                                        cable: d.cable, lastConnection: d.lastConnection, trusted: d.trusted)
+            var d = d
+            if d.model == nil, let model = before[d.id]?.model {
+                d = Device(id: d.id, udid: d.udid, name: d.name, model: model, here: d.here, cable: d.cable,
+                           lastConnection: d.lastConnection, trusted: d.trusted, developerMode: d.developerMode)
+            }
+            if d.developerMode == .unknown, let known = before[d.id]?.developerMode { d.developerMode = known }
+            return d
         }
         devices = found
         for device in found where device.here { lastHere[device.id] = Date() }

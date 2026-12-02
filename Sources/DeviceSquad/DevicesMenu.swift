@@ -176,6 +176,11 @@ struct DeviceRowState {
     var title: String { store.title(device) }
     var hidden: Bool { store.hidden.contains(device.id) }
     var here: Bool { store.listed && device.here }
+    /// Developer Mode is off: devicectl can say whether it's locked, but every button would fail. Unknown (it's away)
+    /// blocks nothing.
+    var developerModeOff: Bool { device.developerMode == .disabled }
+    /// Here, and its buttons can work.
+    private var usable: Bool { here && !developerModeOff }
 
     /// The model, and the device's own name when the owner has given it another.
     var caption: String {
@@ -188,8 +193,11 @@ struct DeviceRowState {
         store.seen(device, now: now).map { Format.seen($0, here: here, now: now) } ?? "Never"
     }
 
-    /// Under the model, in orange: why Xcode can't reach a device that's otherwise right there.
-    var warning: String? { device.trusted ? nil : "Doesn't trust this Mac" }
+    /// Under the model, in orange: why Xcode can't reach a device that's otherwise right there, or can't use it.
+    var warning: String? {
+        if !device.trusted { return "Doesn't trust this Mac" }
+        return developerModeOff ? "Developer Mode is off" : nil
+    }
 
     var connectionHelp: String {
         if !store.listed { return "Looking…" }
@@ -207,20 +215,23 @@ struct DeviceRowState {
 
     /// Why a device's buttons don't work. Xcode reaches a device over this Mac's Wi-Fi only while it announces
     /// itself there, which a device that's asleep, or no longer trusts this Mac, doesn't do: being on the same
-    /// network isn't enough.
+    /// network isn't enough. A device that's here can still have Developer Mode off.
     private var away: String {
         if !store.listed { return "Still looking for \(title)" }
         if !device.trusted {
             return "\(title) doesn't trust this Mac: plug it in, unlock it, and pair it again in Xcode's Devices window"
         }
-        return "Xcode can't reach \(title): wake it and unlock it, check it's on this Mac's Wi-Fi, or plug it in"
+        if !device.here {
+            return "Xcode can't reach \(title): wake it and unlock it, check it's on this Mac's Wi-Fi, or plug it in"
+        }
+        return "\(title) has Developer Mode off: turn it on in Settings › Privacy & Security › Developer Mode"
     }
 
     var screenshot: Control {
         let busy = store.shooting.contains(device.id)
-        return Control(enabled: !busy && here, busy: busy,
-                       help: here ? "Take a screenshot of \(title)'s screen and open it (saved where macOS saves screenshots)"
-                                  : away)
+        return Control(enabled: !busy && usable, busy: busy,
+                       help: usable ? "Take a screenshot of \(title)'s screen and open it (saved where macOS saves screenshots)"
+                                    : away)
     }
 
     /// Long Shot works through the mirror, locked or not.
@@ -231,8 +242,8 @@ struct DeviceRowState {
         case .starting?, .saving?:
             return Control(enabled: false, busy: true, help: "Taking a long screenshot of \(title)")
         case nil:
-            return Control(enabled: here,
-                           help: !here ? away
+            return Control(enabled: usable,
+                           help: !usable ? away
                                : "Take a screenshot of the whole page on \(title)'s screen, top to bottom: it scrolls the page through its mirror in Xcode's Device Hub (DeviceSquad needs the Accessibility permission)")
         }
     }
@@ -243,17 +254,17 @@ struct DeviceRowState {
         let help: String
         switch state {
         case .recording?: help = "Stop and save the recording where macOS saves screenshots, then open it"
-        case nil where !here: help = away
+        case nil where !usable: help = away
         default: help = "Record \(title)'s screen: its mirror in Xcode's Device Hub, until you stop it (DeviceSquad needs the Screen Recording permission)"
         }
-        return Control(enabled: !busy && (state != nil || here), busy: busy, help: help)
+        return Control(enabled: !busy && (state != nil || usable), busy: busy, help: help)
     }
 
     /// Device Hub mirrors a device whether it's locked or not (unlike macOS's iPhone Mirroring, which needs it locked).
     var mirror: Control {
-        Control(enabled: here,
-                help: here ? "Show \(title)'s screen live in Xcode's Device Hub, locked or not: click and drag on it to use it"
-                           : away)
+        Control(enabled: usable,
+                help: usable ? "Show \(title)'s screen live in Xcode's Device Hub, locked or not: click and drag on it to use it"
+                             : away)
     }
 
     /// Copy also needs something on the device's clipboard (unknown blocks nothing); Paste, something on this Mac's
@@ -263,13 +274,13 @@ struct DeviceRowState {
         if direction == .fromDevice {
             let clip = store.deviceClipboards[device.id]
             let empty = clip?.items == 0
-            return Control(enabled: !busy && here && !empty, busy: busy,
-                           help: !here ? away
+            return Control(enabled: !busy && usable && !empty, busy: busy,
+                           help: !usable ? away
                                : empty ? "\(title)'s clipboard is empty: copy something on it first"
                                : "Copy \(title)'s clipboard to this Mac's clipboard" + (clip.map { ":\n" + $0.what } ?? ""))
         }
-        return Control(enabled: !busy && here && store.canPaste, busy: busy,
-                       help: !here ? away
+        return Control(enabled: !busy && usable && store.canPaste, busy: busy,
+                       help: !usable ? away
                            : store.canPaste ? "Paste this Mac's clipboard onto \(title)'s clipboard:\n"
                                + (store.clipboardPreview ?? "text, a link or an image")
                            : "Nothing on this Mac's clipboard can go to \(title): copy text, a link or an image")
@@ -278,7 +289,7 @@ struct DeviceRowState {
     /// Open URL also needs a link on this Mac's clipboard.
     var openLink: Control {
         let busy = store.opening.contains(device.id)
-        guard here else { return Control(enabled: false, busy: busy, help: away) }
+        guard usable else { return Control(enabled: false, busy: busy, help: away) }
         guard let link = store.clipboardLink else {
             return Control(enabled: false, busy: busy,
                            help: "There's no link on this Mac's clipboard: copy one to open it on \(title)")

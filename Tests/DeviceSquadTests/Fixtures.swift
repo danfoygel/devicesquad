@@ -7,14 +7,14 @@ enum Fixtures {
     /// cable, a phone that's away, and a watch and a Simulator, which the menu leaves out.
     static let listing = """
     {"result": {"devices": [
-      {"identifier": "AAAA-1", "deviceProperties": {"name": "Blue Phone"},
+      {"identifier": "AAAA-1", "deviceProperties": {"name": "Blue Phone", "developerModeStatus": "enabled"},
        "hardwareProperties": {"udid": "00008150-A", "reality": "physical", "deviceType": "iPhone", "marketingName": "iPhone 17"},
        "connectionProperties": {"tunnelState": "disconnected", "transportType": "localNetwork",
                                 "lastConnectionDate": "2026-12-01T20:42:00.000Z"}},
-      {"identifier": "CCCC-3", "deviceProperties": {"name": "iPad"},
+      {"identifier": "CCCC-3", "deviceProperties": {"name": "iPad", "developerModeStatus": "enabled"},
        "hardwareProperties": {"udid": "00008110-C", "reality": "physical", "deviceType": "iPad"},
        "connectionProperties": {"tunnelState": "connected", "transportType": "wired"}},
-      {"identifier": "BBBB-2", "deviceProperties": {"name": "Sam’s phone"},
+      {"identifier": "BBBB-2", "deviceProperties": {"name": "Sam’s phone", "developerModeStatus": "unknown"},
        "hardwareProperties": {"udid": "00008130-B", "reality": "physical", "deviceType": "iPhone"},
        "connectionProperties": {"tunnelState": "unavailable", "lastConnectionDate": "2026-12-01T14:58:00Z"}},
       {"identifier": "DDDD-4", "deviceProperties": {"name": "Lee’s Apple Watch"},
@@ -42,6 +42,18 @@ enum Fixtures {
             "hardwareProperties": {"udid": "00008150-A", "deviceType": "iPhone"},
                "connectionProperties": {"tunnelState": "disconnected", "transportType": "wired", "pairingState": "unpaired",
             """))
+    }
+
+    /// The fixture's listing, but the iPad (on a cable) has Developer Mode off: devicectl lists it as paired and
+    /// connected all the same, as it does a real one.
+    static var developerModeOffJSON: [String: Any] {
+        json(listing.replacingOccurrences(of: #"{"name": "iPad", "developerModeStatus": "enabled"}"#,
+                                          with: #"{"name": "iPad", "developerModeStatus": "disabled"}"#))
+    }
+
+    /// The fixture's listing, but no device says whether Developer Mode is on (as if every one were away).
+    static var developerModeUnknownJSON: [String: Any] {
+        json(listing.replacingOccurrences(of: #""developerModeStatus": "enabled""#, with: #""developerModeStatus": "unknown""#))
     }
 
     /// Blue Phone (here, on the Wi-Fi), iPad (here, on a cable), Sam’s phone (away).
