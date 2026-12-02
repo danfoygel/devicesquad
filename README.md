@@ -19,8 +19,7 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 - **See every device at once.** A green dot means it's on your Wi-Fi or plugged in and ready to use. Grey means it's
   away, with when it was last seen ("3h ago", "Nov 25"), so you know where to look for it.
 - **Know before you reach for it.** A lock by the name means the screen is locked, so you'll need to unlock it before
-  you can test anything. (Mirror and Record are the other way round: they need it locked, and are greyed out while
-  it's unlocked.)
+  you can test anything.
 - **Screenshots in one click.** Click **Screenshot** and the picture is saved on your Mac right away,
   next to your other screenshots (`Beta iPhone 2026-12-01 at 14.17.41.png`). No AirDrop, no Photos sync. Tick
   **Show files** at the bottom of the menu to have each screenshot and recording open once it's saved.
@@ -34,9 +33,9 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 - **Open a link on the phone.** Copy a link on your Mac, click **Open URL** (greyed out until there's a link on your
   clipboard), and it opens on that device: a web page in Safari, or an app's own link (`myapp://settings`) in that
   app. Handy for testing deep links. If the device is locked it asks for the passcode first, then opens the link.
-- **A live mirror.** Click **Mirror** to see the device's screen on your Mac, with Home, Screenshot and Rotate
-  buttons. Handy for demos, pairing or a screen share. Lock the device first: Xcode's Device Hub only shows a
-  device's screen while it's locked.
+- **A live mirror.** Click **Mirror** to see the device's screen on your Mac in Xcode's Device Hub, locked or not,
+  with Home, Screenshot and Rotate buttons. Click and drag on it to tap and swipe on the device. Handy for demos,
+  pairing or a screen share. (How it differs from macOS's iPhone Mirroring is [below](#mirror-vs-iphone-mirroring).)
 - **Names that make sense.** Right-click a device to rename it ("QA iPhone" instead of "iPhone"), or hide one you
   don't use.
 - **Nothing to set up.** Any iPhone or iPad you've paired with Xcode is already in the list. No accounts, no app on
@@ -59,6 +58,22 @@ This builds DeviceSquad, puts it in `~/Applications` and opens it. Look for the 
 
 If a device isn't listed, pair it with Xcode once (Window › Devices and Simulators, or Device Hub). It shows up in
 DeviceSquad from then on.
+
+### Mirror vs. iPhone Mirroring
+
+**Mirror** opens Xcode's Device Hub, which isn't the same as macOS's iPhone Mirroring app:
+
+| | Mirror (Device Hub) | macOS iPhone Mirroring |
+| --- | --- | --- |
+| Device locked? | Either: someone can hold and use it while you watch | Must be locked; unlocking it ends the session |
+| Which devices | Any iPhone or iPad paired with Xcode, whoever's Apple ID it's on | Your own iPhone, on the same Apple ID as the Mac |
+| How many at once | Several, each in its own window | One |
+| Control from the Mac | Click and drag to tap and swipe | Full use: trackpad, keyboard, the phone's sound |
+| Needs | Xcode, Developer Mode, a paired device | Nothing to install: it comes with macOS |
+| Won't show | While the camera or microphone is in use; on older iOS versions and some models | — |
+
+So Mirror is for *watching* devices, especially other people's or several at once; iPhone Mirroring is for *using*
+your own phone when it's out of reach.
 
 ### Screen recording
 
