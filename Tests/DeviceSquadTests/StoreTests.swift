@@ -114,6 +114,45 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.locked, [phone.id: false, pad.id: false])
     }
 
+    /// Each one that's here is asked what's on its clipboard; one that doesn't answer is left unknown.
+    func testRefreshAsksEachClipboard() async {
+        let fake = FakeDeviceCtl.fixture(clipboards: [phone.udid: [["public.png"]]])
+        let store = makeStore()
+        await store.refresh()
+        XCTAssertEqual(store.deviceClipboards, [phone.id: Clip(items: 1, types: ["public.png"])])
+        XCTAssertEqual(fake.calls("device", "pasteboard", "info").compactMap { FakeDeviceCtl.value(of: "--device", in: $0) }
+                           .sorted(), [pad.udid, phone.udid])
+    }
+
+    /// A clipboard keeps its last answer until the next one comes, and is forgotten once the device is away.
+    func testDeviceClipboardsKeepTheirLastAnswer() async {
+        let gate = Gate()
+        var listing = Fixtures.listingJSON
+        FakeDeviceCtl { args, asked in
+            if args.starts(with: ["list"]) { return (0, "", listing) }
+            if args.starts(with: ["device", "pasteboard", "info"]) {
+                if asked > 0 { await gate.wait() }
+                return (0, "", ["result": ["items": []]])
+            }
+            return (0, "", ["result": ["passcodeRequired": false]])
+        }.install()
+        let store = makeStore()
+        await store.refresh()
+        XCTAssertEqual(store.deviceClipboards, [phone.id: Clip(items: 0, types: []), pad.id: Clip(items: 0, types: [])])
+        // Blue Phone has gone: its clipboard is forgotten; the iPad's stays while it's asked again.
+        var devices = ((listing["result"] as? [String: Any])?["devices"] as? [[String: Any]]) ?? []
+        devices.removeFirst()
+        listing = ["result": ["devices": devices]]
+        let refreshing = Task { await store.refresh(force: true) }
+        while !store.refreshing { await Task.yield() }
+        // The lock answers come in and their spinners go, without waiting for the iPad's clipboard.
+        while store.checkingLocks { await Task.yield() }
+        XCTAssertEqual(store.locked, [pad.id: false])
+        XCTAssertEqual(store.deviceClipboards, [pad.id: Clip(items: 0, types: [])])
+        gate.release()
+        await refreshing.value
+    }
+
     func testDemoAsksNothing() async {
         let fake = devicectl()
         let store = makeStore()
@@ -183,6 +222,7 @@ final class StoreTests: XCTestCase {
         XCTAssertNil(store.outcome?.error)
         XCTAssertEqual(fake.calls("device", "pasteboard", "transfer", "from").count, 1)
         XCTAssertTrue(store.clipping.isEmpty)
+        XCTAssertEqual(store.deviceClipboards[phone.id], Clip(items: 1, types: ["public.png"]))
     }
 
     func testCopyEmptyClipboard() async {
@@ -190,6 +230,7 @@ final class StoreTests: XCTestCase {
         let store = makeStore()
         await store.clipboard(phone, .fromDevice)
         XCTAssertEqual(store.outcome?.error, "Blue Phone's clipboard is empty")
+        XCTAssertEqual(store.deviceClipboards[phone.id], Clip(items: 0, types: []))   // so Copy greys out
     }
 
     func testCopyFails() async {
@@ -207,6 +248,7 @@ final class StoreTests: XCTestCase {
         await store.clipboard(phone, .toDevice)
         XCTAssertEqual(store.outcome?.note, "Pasted text onto Blue Phone's clipboard")
         XCTAssertEqual(fake.calls("device", "pasteboard", "transfer", "to").count, 1)
+        XCTAssertEqual(store.deviceClipboards[phone.id], Clip(items: 1, types: ["public.utf8-plain-text"]))  // Copy works now
     }
 
     func testPasteNeedsSomethingOnThisMacsClipboard() async {

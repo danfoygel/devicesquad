@@ -4,8 +4,8 @@ import SwiftUI
 /// The menubar window: every paired iPhone and iPad at once, then, as the answers come, whether it's on the network
 /// (the dot), whether its screen is locked (a lock), when it was last seen, and for each one that's here a screenshot,
 /// a recording of its mirror, a live mirror of its screen, its clipboard copied to or from this Mac's, or the link on
-/// this Mac's clipboard opened on it (Paste and Open URL are greyed out until this Mac's clipboard has something for
-/// them).
+/// this Mac's clipboard opened on it (Copy is greyed out while the device's clipboard is empty, and Paste and Open URL
+/// until this Mac's clipboard has something for them).
 /// Right-click a device to rename or hide it. Compact (at the bottom) shows the buttons' icons without their titles. It
 /// asks again each time it opens.
 struct DevicesMenu: View {
@@ -231,12 +231,17 @@ struct DeviceRowState {
                     : "Show \(title)'s screen live in Xcode's Device Hub, with Home, Screenshot and Rotate")
     }
 
-    /// Paste also needs something on this Mac's clipboard a device can take.
+    /// Copy also needs something on the device's clipboard (unknown blocks nothing); Paste, something on this Mac's
+    /// clipboard a device can take.
     func clipboard(_ direction: DeviceCtl.Clipboard) -> Control {
         let busy = store.clipping.contains(device.id)
         if direction == .fromDevice {
-            return Control(enabled: !busy && here, busy: busy,
-                           help: here ? "Copy \(title)'s clipboard to this Mac's clipboard" : away)
+            let clip = store.deviceClipboards[device.id]
+            let empty = clip?.items == 0
+            return Control(enabled: !busy && here && !empty, busy: busy,
+                           help: !here ? away
+                               : empty ? "\(title)'s clipboard is empty: copy something on it first"
+                               : "Copy \(title)'s clipboard to this Mac's clipboard" + (clip.map { ":\n" + $0.what } ?? ""))
         }
         return Control(enabled: !busy && here && store.canPaste, busy: busy,
                        help: !here ? away
@@ -419,8 +424,8 @@ private struct ScreenshotButton: View {
     }
 }
 
-/// Copy (the device's clipboard to this Mac's) or Paste (this Mac's clipboard to the device's). Paste is greyed out
-/// while this Mac's clipboard has nothing a device can take.
+/// Copy (the device's clipboard to this Mac's) or Paste (this Mac's clipboard to the device's). Copy is greyed out
+/// while the device's clipboard is empty, Paste while this Mac's has nothing a device can take.
 private struct ClipboardButton: View {
     @EnvironmentObject var store: Store
     let device: Device

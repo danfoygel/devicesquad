@@ -101,6 +101,22 @@ enum DeviceCtl {
         return Clip(items: result["itemCount"] as? Int ?? 0, types: result["types"] as? [String] ?? [])
     }
 
+    /// What's on a device's clipboard now, without moving it: how many items and the first one's types (half a
+    /// second; no data comes across). Nil when the device doesn't answer.
+    static func clipboardInfo(udid: String) async -> Clip? {
+        let (code, _, json) = await run(["device", "pasteboard", "info", "--device", udid, "--timeout", "20"],
+                                        timeout: 40)
+        guard code == 0, let json else { return nil }
+        return parseClipboardInfo(json)
+    }
+
+    /// `pasteboard info`'s answer: {"result": {"items": [{"flavors": [{"type": "public.utf8-plain-text"}, …]}, …]}}.
+    static func parseClipboardInfo(_ json: [String: Any]) -> Clip? {
+        guard let items = (json["result"] as? [String: Any])?["items"] as? [[String: Any]] else { return nil }
+        let flavors = items.first?["flavors"] as? [[String: Any]] ?? []
+        return Clip(items: items.count, types: flavors.compactMap { $0["type"] as? String })
+    }
+
     /// Opens a URL on a device, in whatever app handles it (Safari for web links, an app for its own scheme); nil when
     /// it opened, else why not. A locked device asks for its passcode first and devicectl waits for that, so this
     /// waits up to a minute.
