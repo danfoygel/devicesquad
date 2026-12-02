@@ -23,6 +23,10 @@ struct DeviceSquad: App {
                 }
         }
         .menuBarExtraStyle(.window)
+        // The window follows its content's size both ways. Without this it only ever grows: after Compact (or anything
+        // else) narrows the content, the window stays wide with the content centred in it, the panel well left of the
+        // icon. WindowAnchor then keeps it under the icon as its size changes.
+        .windowResizability(.contentSize)
     }
 }
 
