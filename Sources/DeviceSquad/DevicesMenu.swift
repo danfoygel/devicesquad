@@ -613,8 +613,12 @@ private struct OutcomeLine: View {
                 Spacer(minLength: 0)
             } else if let path {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Store.savedText([path] + outcome.others)).font(.caption).foregroundStyle(.secondary)
+                    Text(savedLinks([path] + outcome.others)).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
+                        .environment(\.openURL, OpenURLAction { url in
+                            Store.openSaved(url)
+                            return .handled
+                        })
                     if let warning = outcome.warning {
                         Text(warning).font(.caption).foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
@@ -631,6 +635,15 @@ private struct OutcomeLine: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    /// The saved line with each file's name a link that opens it.
+    private func savedLinks(_ paths: [String]) -> AttributedString {
+        Store.savedParts(paths).reduce(into: AttributedString()) { line, part in
+            var piece = AttributedString(part.text)
+            if let path = part.path { piece.link = URL(fileURLWithPath: path) }
+            line += piece
         }
     }
 }
