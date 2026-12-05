@@ -85,6 +85,35 @@ final class DeviceCtlTests: XCTestCase {
         XCTAssertEqual(locked, "it's locked: unlock it")
     }
 
+    /// A watch's connection often drops while it comes up: the screenshot is taken again, three tries in all; other
+    /// failures aren't tried again.
+    func testScreenshotTriesAgainWhenTheConnectionDrops() async {
+        DeviceCtl.retryPause = 0
+        defer { DeviceCtl.retryPause = 2 }
+        let path = folder.appendingPathComponent("shot.png").path
+        let flaky = FakeDeviceCtl { args, asked in
+            if asked == 0 { return (1, "ERROR: The tunnel was interrupted while establishing connectivity", nil) }
+            if asked == 1 { return (1, "ERROR: A connection to this device could not be established. (error 4000)", nil) }
+            FileManager.default.createFile(atPath: FakeDeviceCtl.value(of: "--destination", in: args)!, contents: Data())
+            return (0, "", nil)
+        }
+        flaky.install()
+        let worked = await DeviceCtl.screenshot(udid: "W1", to: path)
+        XCTAssertNil(worked)
+        XCTAssertEqual(flaky.calls.count, 3)
+
+        let gone = FakeDeviceCtl { _, _ in (1, "ERROR: The device disconnected immediately after connecting.", nil) }
+        gone.install()
+        let failed = await DeviceCtl.screenshot(udid: "W1", to: folder.appendingPathComponent("gone.png").path)
+        XCTAssertEqual(failed, "the connection dropped: try again")
+        XCTAssertEqual(gone.calls.count, 3)
+
+        let locked = FakeDeviceCtl { _, _ in (1, "ERROR: The device is locked (10003)", nil) }
+        locked.install()
+        _ = await DeviceCtl.screenshot(udid: "W1", to: path)
+        XCTAssertEqual(locked.calls.count, 1)
+    }
+
     /// all-resolved sends the data itself, so devicectl exits at once rather than staying to hand it over later.
     func testClipboardCommands() async {
         let fake = FakeDeviceCtl { _, _ in

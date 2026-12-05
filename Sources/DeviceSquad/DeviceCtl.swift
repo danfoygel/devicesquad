@@ -113,13 +113,28 @@ enum DeviceCtl {
         return nil
     }
 
-    /// A screenshot of a device's screen, saved at path; nil when it worked, else why not.
+    /// A screenshot of a device's screen, saved at path; nil when it worked, else why not. Taken again (three tries
+    /// in all, while under a minute has gone) when the connection drops: a watch's often does while it comes up, and
+    /// works a moment later. A drop can take 45 seconds to come, so the minute keeps the spinner from going for long.
     static func screenshot(udid: String, to path: String) async -> String? {
-        let (code, out, _) = await run(["device", "capture", "screenshot", "--device", udid, "--destination", path,
-                                        "--timeout", "60"], timeout: 120)
-        if code == 0 && FileManager.default.fileExists(atPath: path) { return nil }
-        return DeviceError(code: code, output: out).reason
+        let start = Date()
+        var error: DeviceError?
+        for attempt in 0..<3 {
+            if attempt > 0 {
+                guard Date().timeIntervalSince(start) < 60 else { break }
+                try? await Task.sleep(nanoseconds: UInt64(retryPause * 1_000_000_000))
+            }
+            let (code, out, _) = await run(["device", "capture", "screenshot", "--device", udid, "--destination", path,
+                                            "--timeout", "60"], timeout: 120)
+            if code == 0 && FileManager.default.fileExists(atPath: path) { return nil }
+            error = DeviceError(code: code, output: out)
+            if error?.dropped != true { break }
+        }
+        return error?.reason
     }
+
+    /// How long to wait before trying again after the connection dropped (none in the tests).
+    static var retryPause: TimeInterval = 2
 
     /// Which way a clipboard goes: from the device to this Mac (Copy) or from this Mac to the device (Paste).
     enum Clipboard: String {
@@ -211,6 +226,12 @@ struct DeviceError: Error, Equatable {
     let code: Int32
     let output: String
 
+    /// The connection to the device dropped, or came up and went again: trying again often works.
+    var dropped: Bool {
+        output.range(of: "reset by peer|interrupted|NWError|tunnel|could not be established|disconnected immediately",
+                     options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     var reason: String {
         let text = output
         func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
@@ -222,7 +243,7 @@ struct DeviceError: Error, Equatable {
         if has("4016|unavailable|not (be )?found|no device|timed out|timeout") {
             return "it's not answering: wake it, same Wi-Fi, or a cable"
         }
-        if has("reset by peer|interrupted|NWError|tunnel") { return "the connection dropped: try again" }
+        if dropped { return "the connection dropped: try again" }
         let lines = text.split(separator: "\n").map(String.init)
         let line = lines.first { $0.range(of: "error|failed", options: [.regularExpression, .caseInsensitive]) != nil }
             ?? lines.last ?? "exit \(code)"
