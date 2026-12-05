@@ -153,7 +153,11 @@ carries on.
   To get it back, tick **Show hidden** at the bottom of the menu, then right-click it and choose **Show in the list**.
 - Tick **Compact** at the bottom of the menu for a narrower menu: the buttons show only their icons (hover over one
   to see what it does).
-- Apple Watches, Apple TVs and Simulators aren't listed.
+- Apple Watches paired with Xcode are listed too, with whether they're locked and when they were last seen. A watch
+  has no clipboard, so it has no **Copy** or **Paste**, and **Long Shot** and **Open URL** are greyed out. Device
+  Hub can only mirror a watch on watchOS 27 or later, so on an older watch **Mirror** and **Record** are greyed out
+  too. A watch turns its Wi-Fi off soon after its screen goes dark, so wake it first: a screenshot can take 15 seconds
+  or so while it connects. Apple TVs and Simulators aren't listed.
 
 ## For developers
 
@@ -200,7 +204,7 @@ Everything comes from `xcrun devicectl`, the same source as Xcode's Device Hub.
 
 | What | How |
 |---|---|
-| The devices | `xcrun devicectl list devices --json-output <file>`: physical iPhones and iPads; on the network when the tunnel is `connected` or `disconnected` (not `unavailable`), on a cable when the transport is `wired` |
+| The devices | `xcrun devicectl list devices --json-output <file>`: physical iPhones, iPads and Apple Watches; on the network when the tunnel is `connected` or `disconnected` (not `unavailable`), on a cable when the transport is `wired` |
 | Locked | `xcrun devicectl device info lockState --device <udid>`: `passcodeRequired`, asked twice if the first fails while the tunnel comes up |
 | Screenshot | `xcrun devicectl device capture screenshot --device <udid> --destination <path>` |
 | Copy, Paste | `xcrun devicectl device pasteboard transfer from` (Copy) or `to` (Paste) `--device <udid> --data-policy all-resolved`: all-resolved sends the data itself rather than promises of it, so devicectl exits at once instead of staying to hand it over later |

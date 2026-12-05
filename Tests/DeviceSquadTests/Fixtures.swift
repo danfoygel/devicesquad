@@ -4,7 +4,7 @@ import XCTest
 
 enum Fixtures {
     /// `devicectl list devices --json-output` trimmed to what DeviceSquad reads: a phone on the Wi-Fi, an iPad on a
-    /// cable, a phone that's away, and a watch and a Simulator, which the menu leaves out.
+    /// cable, a phone that's away, and a TV and a Simulator, which the menu leaves out.
     static let listing = """
     {"result": {"devices": [
       {"identifier": "AAAA-1", "deviceProperties": {"name": "Blue Phone"},
@@ -17,8 +17,8 @@ enum Fixtures {
       {"identifier": "BBBB-2", "deviceProperties": {"name": "Sam’s phone"},
        "hardwareProperties": {"udid": "00008130-B", "reality": "physical", "deviceType": "iPhone"},
        "connectionProperties": {"tunnelState": "unavailable", "lastConnectionDate": "2026-12-01T14:58:00Z"}},
-      {"identifier": "DDDD-4", "deviceProperties": {"name": "Lee’s Apple Watch"},
-       "hardwareProperties": {"udid": "00008301-D", "reality": "physical", "deviceType": "appleWatch"},
+      {"identifier": "DDDD-4", "deviceProperties": {"name": "Living Room"},
+       "hardwareProperties": {"udid": "00008301-D", "reality": "physical", "deviceType": "appleTV"},
        "connectionProperties": {"tunnelState": "disconnected"}},
       {"identifier": "SIM-5", "deviceProperties": {"name": "iPhone 17 Pro"},
        "hardwareProperties": {"udid": "SIM", "reality": "simulated", "deviceType": "iPhone"},
@@ -44,8 +44,26 @@ enum Fixtures {
             """))
     }
 
+    /// The fixture's listing with an Apple Watch on the Wi-Fi in the TV's place, on watchOS 26.6 unless `os` says
+    /// otherwise: listed after the iPad.
+    static var watchJSON: [String: Any] { watchJSON(os: "26.6") }
+
+    static func watchJSON(os: String) -> [String: Any] {
+        json(listing.replacingOccurrences(of: """
+            {"identifier": "DDDD-4", "deviceProperties": {"name": "Living Room"},
+               "hardwareProperties": {"udid": "00008301-D", "reality": "physical", "deviceType": "appleTV"},
+            """, with: """
+            {"identifier": "DDDD-4", "deviceProperties": {"name": "Lee’s Apple Watch", "osVersionNumber": "\(os)"},
+               "hardwareProperties": {"udid": "00008301-D", "reality": "physical", "deviceType": "appleWatch",
+                                      "marketingName": "Apple Watch Series 8"},
+            """))
+    }
+
     /// Blue Phone (here, on the Wi-Fi), iPad (here, on a cable), Sam’s phone (away).
     static func devices() -> [Device] { DeviceCtl.parseList(listingJSON) }
+
+    /// The watch in `watchJSON`.
+    static func watch(os: String = "26.6") -> Device { DeviceCtl.parseList(watchJSON(os: os)).first { $0.watch }! }
 }
 
 /// A stand-in for devicectl: answers each command from `answer` and keeps every command it was given. `answer` gets the
@@ -116,11 +134,12 @@ extension FakeDeviceCtl {
     /// on its clipboard from `clipboards` (the others time out), and anything else from `other`. Lock answers wait for
     /// `lockGate`, if given.
     @discardableResult
-    static func fixture(locks: [String: Bool] = ["00008150-A": true], lockGate: Gate? = nil,
+    static func fixture(listing: [String: Any] = Fixtures.listingJSON,
+                        locks: [String: Bool] = ["00008150-A": true], lockGate: Gate? = nil,
                         clipboards: [String: [[String]]] = [:],
                         other: @escaping Answer = { _, _ in (0, "", nil) }) -> FakeDeviceCtl {
         let fake = FakeDeviceCtl { args, asked in
-            if args.starts(with: ["list", "devices"]) { return (0, "", Fixtures.listingJSON) }
+            if args.starts(with: ["list", "devices"]) { return (0, "", listing) }
             if args.starts(with: ["device", "info", "lockState"]) {
                 await lockGate?.wait()
                 guard let locked = value(of: "--device", in: args).flatMap({ locks[$0] }) else {

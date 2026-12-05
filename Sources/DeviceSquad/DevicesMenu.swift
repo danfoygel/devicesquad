@@ -1,11 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// The menubar window: every paired iPhone and iPad at once, then, as the answers come, how Xcode reaches it (Wi-Fi or
+/// The menubar window: every paired iPhone, iPad and Apple Watch at once, then, as the answers come, how Xcode reaches it (Wi-Fi or
 /// a cable) or that it can't, whether its screen is locked (a lock), when it was last seen, and for each one that's
 /// here a screenshot, a recording of its mirror, a live mirror of its screen, its clipboard copied to or from this
 /// Mac's, or the link on this Mac's clipboard opened on it (Copy is greyed out while the device's clipboard is empty,
-/// and Paste and Open URL until this Mac's clipboard has something for them).
+/// and Paste and Open URL until this Mac's clipboard has something for them). A watch has no Copy or Paste, and only
+/// Screenshot works on it, with Mirror and Record too on watchOS 27 or later.
 /// Right-click a device to rename or hide it. Compact (at the bottom) shows the buttons' icons without their titles. It
 /// asks again each time it opens.
 struct DevicesMenu: View {
@@ -57,7 +58,7 @@ struct DevicesMenu: View {
     static func emptyText(_ store: Store) -> String {
         if store.refreshing && store.devices.isEmpty { return "Looking for devices…" }
         if !store.devices.isEmpty { return "Every device is hidden." }
-        return "No iPhone or iPad is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub)."
+        return "No iPhone, iPad or Apple Watch is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub)."
     }
 
     private var header: some View {
@@ -216,6 +217,17 @@ struct DeviceRowState {
         return "Xcode can't reach \(title): wake it and unlock it, check it's on this Mac's Wi-Fi, or plug it in"
     }
 
+    /// Why Long Shot and Open URL are greyed out on a watch.
+    private func watchCant(_ what: String) -> Control {
+        Control(enabled: false, help: "\(title) is an Apple Watch: DeviceSquad can't \(what)")
+    }
+
+    /// Why Mirror and Record (which records the mirror) are greyed out on a watch before watchOS 27.
+    private var cantMirror: Control {
+        let has = device.osVersion.map { "\(title) has watchOS \($0)" } ?? "update \(title)"
+        return Control(enabled: false, help: "Device Hub can only mirror an Apple Watch on watchOS 27 or later: \(has)")
+    }
+
     var screenshot: Control {
         let busy = store.shooting.contains(device.id)
         return Control(enabled: !busy && here, busy: busy,
@@ -225,6 +237,7 @@ struct DeviceRowState {
 
     /// Long Shot works through the mirror, locked or not.
     var longShot: Control {
+        if device.watch { return watchCant("scroll a watch's page for a long screenshot") }
         switch store.longShots[device.id] {
         case .scrolling?:
             return Control(enabled: true, help: "Stop scrolling and save what it has so far")
@@ -239,6 +252,7 @@ struct DeviceRowState {
 
     var record: Control {
         let state = store.recording[device.id]
+        if !device.mirrors && state == nil { return cantMirror }
         let busy = state == .starting || state == .saving
         let help: String
         switch state {
@@ -251,14 +265,19 @@ struct DeviceRowState {
 
     /// Device Hub mirrors a device whether it's locked or not (unlike macOS's iPhone Mirroring, which needs it locked).
     var mirror: Control {
-        Control(enabled: here,
+        if !device.mirrors { return cantMirror }
+        return Control(enabled: here,
                 help: here ? "Show \(title)'s screen live in Xcode's Device Hub, locked or not: click and drag on it to use it"
                            : away)
     }
 
+    /// Whether the row has Copy and Paste: a watch has no clipboard, so it has neither.
+    var showsClipboard: Bool { !device.watch }
+
     /// Copy also needs something on the device's clipboard (unknown blocks nothing); Paste, something on this Mac's
     /// clipboard a device can take.
     func clipboard(_ direction: DeviceCtl.Clipboard) -> Control {
+        if device.watch { return Control(enabled: false, help: "") }  // not shown
         let busy = store.clipping.contains(device.id)
         if direction == .fromDevice {
             let clip = store.deviceClipboards[device.id]
@@ -277,6 +296,7 @@ struct DeviceRowState {
 
     /// Open URL also needs a link on this Mac's clipboard.
     var openLink: Control {
+        if device.watch { return watchCant("open links on a watch") }
         let busy = store.opening.contains(device.id)
         guard here else { return Control(enabled: false, busy: busy, help: away) }
         guard let link = store.clipboardLink else {
@@ -343,8 +363,12 @@ private struct DeviceRow: View {
                 }
                 .disabled(!row.mirror.enabled)
                 .help(row.mirror.help)
-                ClipboardButton(device: device, direction: .fromDevice)
-                ClipboardButton(device: device, direction: .toDevice)
+                // A watch has no clipboard: no Copy or Paste, but their space stays so the columns line up.
+                let clipboard = Group {
+                    ClipboardButton(device: device, direction: .fromDevice)
+                    ClipboardButton(device: device, direction: .toDevice)
+                }
+                if row.showsClipboard { clipboard } else { clipboard.hidden() }
                 OpenLinkButton(device: device)
             }
             .controlSize(.small)

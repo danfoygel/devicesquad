@@ -90,6 +90,22 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(next.seen(phone, now: now), [phone.lastConnection, store.lastHere[phone.id]].compactMap { $0 }.max())
     }
 
+    /// A watch is asked whether it's locked, but not what's on its clipboard: it has none.
+    func testRefreshDoesNotAskAWatchsClipboard() async {
+        let watch = Fixtures.watch()
+        let fake = FakeDeviceCtl.fixture(listing: Fixtures.watchJSON, locks: [watch.udid: true])
+        let store = makeStore()
+        await store.refresh()
+        XCTAssertEqual(store.devices.map(\.id), [phone.id, pad.id, watch.id, away.id])
+        XCTAssertEqual(store.locked[watch.id], true)
+        let asked = { (words: [String]) in
+            fake.calls.filter { $0.starts(with: words) }.compactMap { FakeDeviceCtl.value(of: "--device", in: $0) }
+        }
+        XCTAssertTrue(asked(["device", "info", "lockState"]).contains(watch.udid))
+        XCTAssertEqual(Set(asked(["device", "pasteboard", "info"])), [phone.udid, pad.udid])
+        XCTAssertNil(store.deviceClipboards[watch.id])
+    }
+
     func testRefreshFails() async {
         let fake = FakeDeviceCtl { _, _ in (72, "xcrun: error: unable to find utility \"devicectl\"", nil) }
         fake.install()
