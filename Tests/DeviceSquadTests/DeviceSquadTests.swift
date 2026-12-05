@@ -19,6 +19,42 @@ final class DeviceSquadTests: XCTestCase {
         XCTAssertNil(pad.lastConnection)
     }
 
+    /// An Apple Watch is listed with the phones, as a watch; one devicectl gives no name is called "Apple Watch".
+    func testListsWatches() throws {
+        let found = DeviceCtl.parseList(Fixtures.watchJSON)
+        XCTAssertEqual(found.map(\.name), ["Blue Phone", "iPad", "Lee’s Apple Watch", "Sam’s phone"])
+        let watch = found[2]
+        XCTAssertEqual(watch.kind, "appleWatch")
+        XCTAssertTrue(watch.watch)
+        XCTAssertEqual(watch.model, "Apple Watch Series 8")
+        XCTAssertEqual([watch.here, watch.cable], [true, false])
+        XCTAssertEqual(found.filter(\.watch).map(\.id), [watch.id])
+        XCTAssertEqual(watch.osVersion, "26.6")
+        XCTAssertFalse(watch.mirrors)   // Device Hub mirrors a watch from watchOS 27
+        XCTAssertTrue(Fixtures.watch(os: "27.0").mirrors)
+        XCTAssertTrue(Fixtures.watch(os: "28").mirrors)
+        XCTAssertTrue(found[0].mirrors)   // a phone, whatever it says
+        XCTAssertEqual(found[0].kind, "iPhone")
+        XCTAssertEqual(found[1].kind, "iPad")
+
+        let nameless = DeviceCtl.parseList(Fixtures.json("""
+        {"result": {"devices": [{"identifier": "W-1",
+          "hardwareProperties": {"udid": "W1", "reality": "physical", "deviceType": "appleWatch"}}]}}
+        """))
+        XCTAssertEqual(nameless.map(\.name), ["Apple Watch"])
+
+        // A device saved before its kind was kept: no kind, so not a watch.
+        let old = try JSONDecoder().decode(Device.self, from: Data("""
+        {"id": "A", "udid": "U", "name": "Old", "here": false, "cable": false}
+        """.utf8))
+        XCTAssertNil(old.kind)
+        XCTAssertNil(old.osVersion)
+        XCTAssertFalse(old.watch)
+        XCTAssertTrue(old.mirrors)
+        let again = try JSONDecoder().decode(Device.self, from: JSONEncoder().encode(watch))
+        XCTAssertEqual(again, watch)
+    }
+
     func testListingEdgeCases() {
         let found = DeviceCtl.parseList(Fixtures.json("""
         {"result": {"devices": [

@@ -200,7 +200,10 @@ final class Store: ObservableObject {
         await withTaskGroup(of: Answer.self) { group in
             for device in here {
                 group.addTask { .locked(device.id, await DeviceCtl.locked(udid: device.udid)) }
-                group.addTask { .clipboard(device.id, await DeviceCtl.clipboardInfo(udid: device.udid)) }
+                // A watch has no clipboard: devicectl only says it can't.
+                if !device.watch {
+                    group.addTask { .clipboard(device.id, await DeviceCtl.clipboardInfo(udid: device.udid)) }
+                }
             }
             for await answer in group {
                 switch answer {
@@ -225,10 +228,12 @@ final class Store: ObservableObject {
     /// A listing: the devices now, and when each one that's here was seen.
     private func take(_ found: [Device]) {
         // devicectl leaves out the model of a device that no longer trusts this Mac: the one it had before stays.
-        let models = Dictionary(devices.compactMap { d in d.model.map { (d.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        // (Its OS version too.)
+        let before = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let found = found.map { d in
-            d.model != nil ? d : Device(id: d.id, udid: d.udid, name: d.name, model: models[d.id], here: d.here,
-                                        cable: d.cable, lastConnection: d.lastConnection, trusted: d.trusted)
+            Device(id: d.id, udid: d.udid, name: d.name, model: d.model ?? before[d.id]?.model, here: d.here,
+                   cable: d.cable, lastConnection: d.lastConnection, trusted: d.trusted, kind: d.kind,
+                   osVersion: d.osVersion ?? before[d.id]?.osVersion)
         }
         devices = found
         for device in found where device.here { lastHere[device.id] = Date() }

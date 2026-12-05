@@ -1,6 +1,6 @@
 import Foundation
 
-/// An iPhone or iPad paired with this Mac, as `devicectl list devices` describes it (the same list Xcode's Device Hub
+/// An iPhone, iPad or Apple Watch paired with this Mac, as `devicectl list devices` describes it (the same list Xcode's Device Hub
 /// shows). Listing asks the devices nothing, so it takes a fraction of a second.
 struct Device: Codable, Hashable, Identifiable {
     /// CoreDevice's identifier: Device Hub opens a device by it.
@@ -21,11 +21,23 @@ struct Device: Codable, Hashable, Identifiable {
     /// settings) stops announcing itself on the Wi-Fi; plugged in, devicectl lists it as unpaired until it's paired
     /// again.
     var trusted = true
+    /// devicectl's deviceType: "iPhone", "iPad" or "appleWatch". Nil for a device saved before it was kept.
+    var kind: String?
+    /// Its iOS or watchOS version ("26.6"). Nil for a device saved before it was kept.
+    var osVersion: String?
+
+    /// An Apple Watch: devicectl takes its screenshots, but it has no clipboard, and Device Hub mirrors it only on
+    /// watchOS 27 or later.
+    var watch: Bool { kind == "appleWatch" }
+
+    /// Device Hub can show its screen: any iPhone or iPad, but only a watch on watchOS 27 or later (an older one says
+    /// "Screen Sharing Unavailable").
+    var mirrors: Bool { !watch || (osVersion.flatMap { Int($0.prefix { $0 != "." }) } ?? 0) >= 27 }
 }
 
 extension Device {
     private enum CodingKeys: String, CodingKey {
-        case id, udid, name, model, here, cable, lastConnection, trusted
+        case id, udid, name, model, here, cable, lastConnection, trusted, kind, osVersion
     }
 
     /// A device saved before `trusted` was: trusted.
@@ -35,16 +47,18 @@ extension Device {
                   name: try c.decode(String.self, forKey: .name), model: try c.decodeIfPresent(String.self, forKey: .model),
                   here: try c.decode(Bool.self, forKey: .here), cable: try c.decode(Bool.self, forKey: .cable),
                   lastConnection: try c.decodeIfPresent(Date.self, forKey: .lastConnection),
-                  trusted: try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? true)
+                  trusted: try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? true,
+                  kind: try c.decodeIfPresent(String.self, forKey: .kind),
+                  osVersion: try c.decodeIfPresent(String.self, forKey: .osVersion))
     }
 }
 
 /// devicectl, from Xcode: `xcrun devicectl …` with its JSON output.
 enum DeviceCtl {
-    /// The kinds of device the menu lists: watches and TVs answer few of its questions.
-    static let kinds: Set<String> = ["iPhone", "iPad"]
+    /// The kinds of device the menu lists: TVs answer few of its questions (and watches only some).
+    static let kinds: Set<String> = ["iPhone", "iPad", "appleWatch"]
 
-    /// The paired iPhones and iPads, by name; or why devicectl couldn't say.
+    /// The paired iPhones, iPads and Apple Watches, by name; or why devicectl couldn't say.
     static func list() async -> Result<[Device], DeviceError> {
         let (code, out, json) = await run(["list", "devices"], timeout: 60)
         guard code == 0, let json else { return .failure(DeviceError(code: code, output: out)) }
@@ -66,12 +80,12 @@ enum DeviceCtl {
                   let id = d["identifier"] as? String else { return nil }
             // Connecting: the tunnel is coming up, as it does each time a device is asked something after a while.
             let state = connection["tunnelState"] as? String
-            return Device(id: id, udid: udid, name: properties["name"] as? String ?? kind,
+            return Device(id: id, udid: udid, name: properties["name"] as? String ?? (kind == "appleWatch" ? "Apple Watch" : kind),
                           model: hardware["marketingName"] as? String,
                           here: trusted && ["connected", "disconnected", "connecting"].contains(state),
                           cable: connection["transportType"] as? String == "wired",
                           lastConnection: date(connection["lastConnectionDate"] as? String),
-                          trusted: trusted)
+                          trusted: trusted, kind: kind, osVersion: properties["osVersionNumber"] as? String)
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }

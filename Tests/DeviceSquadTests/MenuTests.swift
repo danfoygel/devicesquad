@@ -82,6 +82,51 @@ final class MenuTests: XCTestCase {
     }
 
     /// The saved list, before devicectl answers: nothing is known to be here, so no button works yet.
+    /// A watch: here, and asked whether it's locked, with Screenshot but no Copy or Paste, and no Long Shot or Open
+    /// URL; on watchOS 26, no Mirror or Record either (Device Hub mirrors a watch from watchOS 27).
+    func testWatchRow() async {
+        let watch = Fixtures.watch()
+        FakeDeviceCtl.fixture(listing: Fixtures.watchJSON, locks: [watch.udid: false])
+        let store = makeStore()
+        let pasteboard = NSPasteboard(name: .init(suite))
+        pasteboard.clearContents()
+        pasteboard.setString("https://apple.com", forType: .string)
+        store.readClipboard()
+        await store.refresh()
+        let w = row(store, watch)
+        XCTAssertTrue(w.here)
+        XCTAssertEqual(store.locked[watch.id], false)
+        XCTAssertEqual(w.caption, "Apple Watch Series 8")
+        XCTAssertEqual(w.screenshot, .init(enabled: true, help: "Take a screenshot of Lee’s Apple Watch's screen and open it (saved where macOS saves screenshots)"))
+        // No Copy or Paste at all: a watch has no clipboard.
+        XCTAssertFalse(w.showsClipboard)
+        XCTAssertTrue(row(store, pad).showsClipboard)
+        XCTAssertFalse(w.clipboard(.fromDevice).enabled)
+        XCTAssertFalse(w.clipboard(.toDevice).enabled)
+        XCTAssertEqual(w.longShot, .init(enabled: false, help: "Lee’s Apple Watch is an Apple Watch: DeviceSquad can't scroll a watch's page for a long screenshot"))
+        XCTAssertEqual(w.openLink, .init(enabled: false, help: "Lee’s Apple Watch is an Apple Watch: DeviceSquad can't open links on a watch"))
+        let tooOld = DeviceRowState.Control(enabled: false, help: "Device Hub can only mirror an Apple Watch on watchOS 27 or later: Lee’s Apple Watch has watchOS 26.6")
+        XCTAssertEqual(w.mirror, tooOld)
+        XCTAssertEqual(w.record, tooOld)
+        // The phones beside it keep every button.
+        XCTAssertTrue(row(store, pad).openLink.enabled)
+        XCTAssertTrue(row(store, pad).mirror.enabled)
+    }
+
+    /// On watchOS 27 Device Hub mirrors a watch, so Mirror and Record work; Long Shot and Open URL still don't.
+    func testWatchOn27Mirrors() async {
+        let watch = Fixtures.watch(os: "27.0")
+        FakeDeviceCtl.fixture(listing: Fixtures.watchJSON(os: "27.0"), locks: [watch.udid: false])
+        let store = makeStore()
+        await store.refresh()
+        let w = row(store, watch)
+        XCTAssertEqual(w.mirror, .init(enabled: true, help: "Show Lee’s Apple Watch's screen live in Xcode's Device Hub, locked or not: click and drag on it to use it"))
+        XCTAssertTrue(w.record.enabled)
+        XCTAssertTrue(w.record.help.hasPrefix("Record Lee’s Apple Watch's screen"))
+        XCTAssertFalse(w.longShot.enabled)
+        XCTAssertFalse(w.showsClipboard)
+    }
+
     func testRowsBeforeTheListing() async {
         _ = await listedStore()
         let store = makeStore()   // the next launch, before it asks
@@ -236,7 +281,7 @@ final class MenuTests: XCTestCase {
         none.install()
         let store = makeStore()
         XCTAssertEqual(DevicesMenu.emptyText(store),
-                       "No iPhone or iPad is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub).")
+                       "No iPhone, iPad or Apple Watch is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub).")
 
         let gate = Gate()
         FakeDeviceCtl { _, _ in
