@@ -754,14 +754,29 @@ final class Store: ObservableObject {
     /// "Saved QA iPhone 2026-12-01 at 13.04.05.png"; for files saved together, the first's name and what each of the
     /// others ends with instead: "Saved QA iPhone 2026-12-01 at 13.04.05-tall.png and -wide.png".
     nonisolated static func savedText(_ paths: [String]) -> String {
+        savedParts(paths).map(\.text).joined()
+    }
+
+    /// savedText in pieces: each file's name (or ending) with its path, and the words between with none.
+    nonisolated static func savedParts(_ paths: [String]) -> [(text: String, path: String?)] {
         let names = paths.map { URL(fileURLWithPath: $0).lastPathComponent }
-        guard let first = names.first else { return "" }
-        guard names.count > 1 else { return "Saved \(first)" }
+        guard let first = names.first else { return [] }
+        var parts: [(text: String, path: String?)] = [("Saved ", nil), (first, paths[0])]
         var shared = names.dropFirst().reduce(first) { String($0.commonPrefix(with: $1)) }
         // Back to the last "-" or space, so each ending is a whole word ("-wide.png", not "ide.png").
         if let stop = shared.lastIndex(where: { $0 == "-" || $0 == " " }) { shared = String(shared[..<stop]) }
-        let endings = names.dropFirst().map { String($0.dropFirst(shared.count)) }
-        return "Saved \(first) and " + endings.joined(separator: " and ")
+        for (name, path) in zip(names, paths).dropFirst() {
+            parts += [(" and ", nil), (String(name.dropFirst(shared.count)), path)]
+        }
+        return parts
+    }
+
+    /// Opens a saved file: a picture in Preview, anything else (a recording) in the app that opens it.
+    nonisolated static func openSaved(_ url: URL) {
+        let isImage = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false
+        guard isImage, let preview = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview")
+        else { NSWorkspace.shared.open(url); return }
+        NSWorkspace.shared.open([url], withApplicationAt: preview, configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// Where macOS saves screenshots: its screencapture location when that's set and is a folder, else the Desktop.

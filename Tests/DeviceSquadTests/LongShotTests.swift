@@ -690,6 +690,9 @@ final class RepageTests: XCTestCase {
         XCTAssertEqual(Store.savedText(["/d/QA iPhone 2026-12-01 at 13.04.05.png"]), "Saved QA iPhone 2026-12-01 at 13.04.05.png")
         XCTAssertEqual(Store.savedText(["/d/QA iPhone 2026-12-01 at 13.04.05-tall.png", "/d/QA iPhone 2026-12-01 at 13.04.05-wide.png"]),
                        "Saved QA iPhone 2026-12-01 at 13.04.05-tall.png and -wide.png")
+        let parts = Store.savedParts(["/d/A-tall.png", "/d/A-wide.png"])
+        XCTAssertEqual(parts.map(\.text), ["Saved ", "A-tall.png", " and ", "-wide.png"])
+        XCTAssertEqual(parts.map(\.path), [nil, "/d/A-tall.png", nil, "/d/A-wide.png"])
         XCTAssertEqual(Store.captureName(for: "Pad", at: Date(timeIntervalSince1970: 0), suffix: "-wide", ext: "png").hasSuffix("-wide.png"), true)
     }
 }
