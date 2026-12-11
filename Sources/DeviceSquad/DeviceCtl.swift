@@ -25,6 +25,10 @@ struct Device: Codable, Hashable, Identifiable {
     var kind: String?
     /// Its iOS or watchOS version ("26.6"). Nil for a device saved before it was kept.
     var osVersion: String?
+    /// Its name on this Mac's Wi-Fi ("stellas-phone.local"), from its own name as CoreDevice looks for it: what it
+    /// announces itself as for syncing, which it goes on doing while Xcode can't reach it. Nil when devicectl doesn't
+    /// say (a device it has only seen over a cable).
+    var wifiHost: String?
 
     /// An Apple Watch: devicectl takes its screenshots, but it has no clipboard, and Device Hub mirrors it only on
     /// watchOS 27 or later.
@@ -37,7 +41,7 @@ struct Device: Codable, Hashable, Identifiable {
 
 extension Device {
     private enum CodingKeys: String, CodingKey {
-        case id, udid, name, model, here, cable, lastConnection, trusted, kind, osVersion
+        case id, udid, name, model, here, cable, lastConnection, trusted, kind, osVersion, wifiHost
     }
 
     /// A device saved before `trusted` was: trusted.
@@ -49,7 +53,8 @@ extension Device {
                   lastConnection: try c.decodeIfPresent(Date.self, forKey: .lastConnection),
                   trusted: try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? true,
                   kind: try c.decodeIfPresent(String.self, forKey: .kind),
-                  osVersion: try c.decodeIfPresent(String.self, forKey: .osVersion))
+                  osVersion: try c.decodeIfPresent(String.self, forKey: .osVersion),
+                  wifiHost: try c.decodeIfPresent(String.self, forKey: .wifiHost))
     }
 }
 
@@ -85,9 +90,19 @@ enum DeviceCtl {
                           here: trusted && ["connected", "disconnected", "connecting"].contains(state),
                           cable: connection["transportType"] as? String == "wired",
                           lastConnection: date(connection["lastConnectionDate"] as? String),
-                          trusted: trusted, kind: kind, osVersion: properties["osVersionNumber"] as? String)
+                          trusted: trusted, kind: kind, osVersion: properties["osVersionNumber"] as? String,
+                          wifiHost: wifiHost(connection["potentialHostnames"] as? [String] ?? [], id: id, udid: udid))
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The device's name on the Wi-Fi: CoreDevice looks for "Stellas-phone.coredevice.local" (and the same by its
+    /// identifier and udid), and the phone announces itself for syncing as "Stellas-phone.local".
+    static func wifiHost(_ hostnames: [String], id: String, udid: String) -> String? {
+        let suffix = ".coredevice.local"
+        return hostnames.lazy.map { $0.lowercased() }
+            .first { $0.hasSuffix(suffix) && ![id.lowercased(), udid.lowercased()].contains(String($0.dropLast(suffix.count))) }
+            .map { String($0.dropLast(suffix.count)) + ".local" }
     }
 
     /// devicectl's "2026-12-01T20:42:00.000Z".
@@ -201,6 +216,34 @@ enum DeviceCtl {
         let json = FileManager.default.contents(atPath: path)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         return (code, out, json)
+    }
+}
+
+/// Which devices are on this Mac's Wi-Fi, whether or not Xcode can reach them. An iPhone or iPad announces itself
+/// there for syncing (Bonjour's _apple-mobdev2._tcp) even after it stops announcing itself to Xcode, as one that's been
+/// locked a while does: so one Xcode can't reach that's still announcing is on the Wi-Fi, and unlocking it brings it back.
+enum WiFi {
+    /// The names on the Wi-Fi of the devices announcing themselves ("stellas-phone.local"), lowercased. The real
+    /// browse, unless the tests put a fake one here.
+    static var browser: () async -> Set<String> = browse
+
+    static func hosts() async -> Set<String> { await browser() }
+
+    /// Listens for the announcements for a few seconds (they come within a second): `dns-sd -Z` gives each one's
+    /// SRV record, which names its host.
+    static func browse() async -> Set<String> {
+        let (_, out) = await Shell.run("/usr/bin/dns-sd", ["-Z", "_apple-mobdev2._tcp", "local."], timeout: 3)
+        return parseHosts(out)
+    }
+
+    /// `… SRV     0 0 32498 Stellas-phone.local. ; Replace with …`: the host after the port.
+    static func parseHosts(_ text: String) -> Set<String> {
+        Set(text.split(separator: "\n").compactMap { line -> String? in
+            let words = line.split(separator: ";", maxSplits: 1).first?.split(separator: " ") ?? []
+            guard let srv = words.firstIndex(of: "SRV"), srv + 4 < words.count else { return nil }
+            let host = words[srv + 4].lowercased()
+            return host.hasSuffix(".") ? String(host.dropLast()) : host
+        })
     }
 }
 

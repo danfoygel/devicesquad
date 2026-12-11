@@ -16,7 +16,9 @@ enum Fixtures {
        "connectionProperties": {"tunnelState": "connected", "transportType": "wired"}},
       {"identifier": "BBBB-2", "deviceProperties": {"name": "Sam’s phone"},
        "hardwareProperties": {"udid": "00008130-B", "reality": "physical", "deviceType": "iPhone"},
-       "connectionProperties": {"tunnelState": "unavailable", "lastConnectionDate": "2026-12-01T14:58:00Z"}},
+       "connectionProperties": {"tunnelState": "unavailable", "lastConnectionDate": "2026-12-01T14:58:00Z",
+                                "potentialHostnames": ["Sams-phone.coredevice.local", "BBBB-2.coredevice.local",
+                                                       "00008130-B.coredevice.local"]}},
       {"identifier": "DDDD-4", "deviceProperties": {"name": "Living Room"},
        "hardwareProperties": {"udid": "00008301-D", "reality": "physical", "deviceType": "appleTV"},
        "connectionProperties": {"tunnelState": "disconnected"}},
@@ -74,14 +76,18 @@ final class FakeDeviceCtl: @unchecked Sendable {
     private let lock = NSLock()
     private var commands: [[String]] = []
     private var answer: Answer
+    /// The devices announcing themselves on the Wi-Fi (WiFi.hosts): none unless a test says.
+    var wifi: Set<String> = []
 
     init(_ answer: @escaping Answer) {
         self.answer = answer
     }
 
-    /// Puts this fake in devicectl's place until the test's tearDown puts the real one back.
+    /// Puts this fake in devicectl's place, and in the Wi-Fi browse's, until the test's tearDown puts the real ones
+    /// back.
     func install() {
         DeviceCtl.runner = { args, _ in await self.run(args) }
+        WiFi.browser = { self.lock.withLock { self.wifi } }
     }
 
     private func run(_ args: [String]) async -> (Int32, String, [String: Any]?) {
@@ -136,7 +142,7 @@ extension FakeDeviceCtl {
     @discardableResult
     static func fixture(listing: [String: Any] = Fixtures.listingJSON,
                         locks: [String: Bool] = ["00008150-A": true], lockGate: Gate? = nil,
-                        clipboards: [String: [[String]]] = [:],
+                        clipboards: [String: [[String]]] = [:], wifi: Set<String> = [],
                         other: @escaping Answer = { _, _ in (0, "", nil) }) -> FakeDeviceCtl {
         let fake = FakeDeviceCtl { args, asked in
             if args.starts(with: ["list", "devices"]) { return (0, "", listing) }
@@ -155,6 +161,7 @@ extension FakeDeviceCtl {
             }
             return await other(args, asked)
         }
+        fake.wifi = wifi
         fake.install()
         return fake
     }

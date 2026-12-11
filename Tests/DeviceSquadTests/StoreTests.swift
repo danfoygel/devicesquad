@@ -23,6 +23,7 @@ final class StoreTests: XCTestCase {
 
     override func tearDownWithError() throws {
         DeviceCtl.runner = DeviceCtl.devicectl
+        WiFi.browser = WiFi.browse
         defaults.removePersistentDomain(forName: suite)
         pasteboard.releaseGlobally()
         try? FileManager.default.removeItem(at: folder)
