@@ -12,6 +12,7 @@ final class DeviceCtlTests: XCTestCase {
 
     override func tearDownWithError() throws {
         DeviceCtl.runner = DeviceCtl.devicectl
+        WiFi.browser = WiFi.browse
         try? FileManager.default.removeItem(at: folder)
     }
 
@@ -21,6 +22,33 @@ final class DeviceCtlTests: XCTestCase {
         guard case .success(let found) = await DeviceCtl.list() else { return XCTFail("expected the devices") }
         XCTAssertEqual(found.map(\.name), ["Blue Phone", "iPad", "Sam’s phone"])
         XCTAssertEqual(fake.calls, [["list", "devices"]])
+    }
+
+    /// Each device's name on the Wi-Fi comes from the one CoreDevice looks for by its name, not by its identifier.
+    func testWiFiHost() {
+        let devices = Fixtures.devices()
+        XCTAssertEqual(devices.map(\.wifiHost), [nil, nil, "sams-phone.local"])
+        XCTAssertNil(DeviceCtl.wifiHost(["BBBB-2.coredevice.local", "00008130-B.coredevice.local"], id: "BBBB-2",
+                                        udid: "00008130-B"))
+    }
+
+    /// `dns-sd -Z _apple-mobdev2._tcp`'s answer: the host each announcement's SRV record names.
+    func testWiFiHostsFromBrowsing() {
+        let out = """
+        Browsing for _apple-mobdev2._tcp.local.
+        DATE: ---Fri 11 Dec 2026---
+        15:30:10.762  ...STARTING...
+
+        ; To direct clients to browse a different domain, substitute that domain in place of '@'
+        lb._dns-sd._udp                                 PTR     @
+
+        _apple-mobdev2._tcp                             PTR     62:a1:74:9c:e0:db@fe80::60a1:74ff:fe9c:e0db-supportsRP-24._apple-mobdev2._tcp
+        62:a1:74:9c:e0:db@fe80::60a1:74ff:fe9c:e0db-supportsRP-24._apple-mobdev2._tcp SRV     0 0 32498 Stellas-phone.local. ; Replace with unicast FQDN of target host
+        62:a1:74:9c:e0:db@fe80::60a1:74ff:fe9c:e0db-supportsRP-24._apple-mobdev2._tcp TXT     "identifier=F1A9ED41" "authTag=cYgixMU7ZMQ="
+        aa:bb:cc:dd:ee:ff@fe80::1-supportsRP-24._apple-mobdev2._tcp SRV     0 0 32498 Big-Green-Phone.local. ; Replace with unicast FQDN of target host
+        """
+        XCTAssertEqual(WiFi.parseHosts(out), ["stellas-phone.local", "big-green-phone.local"])
+        XCTAssertEqual(WiFi.parseHosts("Browsing for _apple-mobdev2._tcp.local.\n"), [])
     }
 
     func testListingFails() async {

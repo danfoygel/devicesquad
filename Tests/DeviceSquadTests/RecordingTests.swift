@@ -21,6 +21,7 @@ final class RecordingTests: XCTestCase {
 
     override func tearDownWithError() throws {
         DeviceCtl.runner = DeviceCtl.devicectl
+        WiFi.browser = WiFi.browse
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
         for recorder in hub.recorders { try? FileManager.default.removeItem(at: recorder.url) }

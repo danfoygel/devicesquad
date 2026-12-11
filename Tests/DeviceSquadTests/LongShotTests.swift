@@ -311,6 +311,7 @@ final class LongShotTests: XCTestCase {
 
     override func tearDownWithError() throws {
         DeviceCtl.runner = DeviceCtl.devicectl
+        WiFi.browser = WiFi.browse
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
     }

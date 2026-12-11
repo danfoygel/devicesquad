@@ -177,6 +177,8 @@ struct DeviceRowState {
     var title: String { store.title(device) }
     var hidden: Bool { store.hidden.contains(device.id) }
     var here: Bool { store.listed && device.here }
+    /// On this Mac's Wi-Fi, but Xcode can't reach it until it's unlocked.
+    var onWiFi: Bool { store.onWiFi(device) }
 
     /// The model, and the device's own name when the owner has given it another.
     var caption: String {
@@ -186,15 +188,19 @@ struct DeviceRowState {
 
     /// "Now", "12m ago", "Never": the Last seen column.
     func seen(now: Date) -> String {
-        store.seen(device, now: now).map { Format.seen($0, here: here, now: now) } ?? "Never"
+        store.seen(device, now: now).map { Format.seen($0, here: here || onWiFi, now: now) } ?? "Never"
     }
 
     /// Under the model, in orange: why Xcode can't reach a device that's otherwise right there.
-    var warning: String? { device.trusted ? nil : "Doesn't trust this Mac" }
+    var warning: String? {
+        if !device.trusted { return "Doesn't trust this Mac" }
+        return onWiFi ? "On the Wi-Fi: unlock it" : nil
+    }
 
     var connectionHelp: String {
         if !store.listed { return "Looking…" }
         if !device.trusted { return "Doesn't trust this Mac" }
+        if onWiFi { return "On this Mac's Wi-Fi, but Xcode can't reach it until it's unlocked" }
         return device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi" : "Xcode can't reach it"
     }
 
@@ -214,6 +220,7 @@ struct DeviceRowState {
         if !device.trusted {
             return "\(title) doesn't trust this Mac: plug it in, unlock it, and pair it again in Xcode's Devices window"
         }
+        if onWiFi { return "\(title) is on this Mac's Wi-Fi, but Xcode can't reach it: unlock it, or plug it in" }
         return "Xcode can't reach \(title): wake it and unlock it, check it's on this Mac's Wi-Fi, or plug it in"
     }
 
@@ -388,9 +395,10 @@ private struct DeviceRow: View {
         }
     }
 
-    /// How Xcode reaches it: green Wi-Fi over this Mac's Wi-Fi, a green plug over a cable. Grey when Xcode can't reach
-    /// it: a plug when it's plugged in all the same (it doesn't trust this Mac), else Wi-Fi struck through. A hollow
-    /// ring until devicectl has answered.
+    /// How Xcode reaches it: green Wi-Fi over this Mac's Wi-Fi, a green plug over a cable. Orange Wi-Fi when it's on
+    /// the Wi-Fi but Xcode can't reach it until it's unlocked. Grey when Xcode can't reach it: a plug when it's plugged
+    /// in all the same (it doesn't trust this Mac), else Wi-Fi struck through. A hollow ring until devicectl has
+    /// answered.
     private func connection(_ row: DeviceRowState) -> some View {
         ZStack {
             if !store.listed {
@@ -398,9 +406,9 @@ private struct DeviceRow: View {
                     .frame(width: 7, height: 7)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
             } else {
-                Image(systemName: device.cable ? "cable.connector" : device.here ? "wifi" : "wifi.slash")
+                Image(systemName: device.cable ? "cable.connector" : device.here || row.onWiFi ? "wifi" : "wifi.slash")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(device.here ? Color.green : Color.secondary.opacity(0.4))
+                    .foregroundStyle(device.here ? Color.green : row.onWiFi ? Color.orange : Color.secondary.opacity(0.4))
             }
         }
         .frame(width: 12)  // the same width whichever it shows, so the names line up

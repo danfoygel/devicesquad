@@ -24,6 +24,7 @@ final class MenuTests: XCTestCase {
 
     override func tearDownWithError() throws {
         DeviceCtl.runner = DeviceCtl.devicectl
+        WiFi.browser = WiFi.browse
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
         for recorder in hub.recorders { try? FileManager.default.removeItem(at: recorder.url) }
@@ -79,6 +80,33 @@ final class MenuTests: XCTestCase {
         }
         XCTAssertNil(row(store, pad).warning)
         _ = try width(store)   // it draws
+    }
+
+    /// A device Xcode can't reach that's announcing itself on the Wi-Fi all the same: an orange Wi-Fi, "On the
+    /// Wi-Fi: unlock it" under its name, seen now, and its buttons say to unlock it.
+    func testOnTheWiFiButNotReachable() async throws {
+        FakeDeviceCtl.fixture(locks: [phone.udid: true, pad.udid: false], wifi: ["sams-phone.local", "someone-else.local"])
+        let store = makeStore()
+        await store.refresh()
+        let sam = row(store, away)
+        XCTAssertFalse(sam.here)
+        XCTAssertTrue(sam.onWiFi)
+        XCTAssertEqual(sam.warning, "On the Wi-Fi: unlock it")
+        XCTAssertEqual(sam.connectionHelp, "On this Mac's Wi-Fi, but Xcode can't reach it until it's unlocked")
+        XCTAssertEqual(sam.seen(now: Date()), "Now")
+        XCTAssertEqual(sam.screenshot, .init(enabled: false, help: "Sam’s phone is on this Mac's Wi-Fi, but Xcode can't reach it: unlock it, or plug it in"))
+        XCTAssertNotNil(store.lastHere[away.id])
+        // The ones Xcode reaches say nothing more.
+        XCTAssertFalse(row(store, phone).onWiFi)
+        XCTAssertNil(row(store, phone).warning)
+        _ = try width(store)   // it draws
+
+        // Once it stops announcing itself, it's away again.
+        FakeDeviceCtl.fixture(locks: [phone.udid: true, pad.udid: false])
+        await store.refresh(force: true)
+        XCTAssertFalse(row(store, away).onWiFi)
+        XCTAssertNil(row(store, away).warning)
+        XCTAssertEqual(row(store, away).connectionHelp, "Xcode can't reach it")
     }
 
     /// The saved list, before devicectl answers: nothing is known to be here, so no button works yet.

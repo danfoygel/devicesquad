@@ -23,6 +23,8 @@ final class Store: ObservableObject {
     @Published private(set) var refreshing = false
     @Published private(set) var refreshed: Date?
     @Published private(set) var problem: String?
+    /// The devices announcing themselves on this Mac's Wi-Fi, by their names there (WiFi): asked as the menu opens.
+    @Published private(set) var wifiHosts: Set<String> = []
     /// When this app last saw each device on the network, by id.
     @Published private(set) var lastHere: [String: Date] = [:]
     /// The owner's own names for devices, and the devices they've hidden, by id.
@@ -157,8 +159,14 @@ final class Store: ObservableObject {
     /// When it was last on the network: now when it's here; else the later of when CoreDevice last connected to it
     /// and when this app last saw it here.
     func seen(_ device: Device, now: Date = Date()) -> Date? {
-        if device.here && listed { return now }
+        if (device.here || onWiFi(device)) && listed { return now }
         return [device.lastConnection, lastHere[device.id]].compactMap { $0 }.max()
+    }
+
+    /// On this Mac's Wi-Fi, but Xcode can't reach it: it's stopped announcing itself to Xcode (as one that's been
+    /// locked a while does) but still announces itself for syncing. Unlocking it brings it back.
+    func onWiFi(_ device: Device) -> Bool {
+        listed && !device.here && device.trusted && device.wifiHost.map(wifiHosts.contains) == true
     }
 
     /// Asks every few minutes, the list only (it wakes no device), for "last seen".
@@ -168,7 +176,11 @@ final class Store: ObservableObject {
         Task {
             while true {
                 try? await Task.sleep(nanoseconds: Self.pollEvery * 1_000_000_000)
-                if !refreshing, case .success(let found) = await DeviceCtl.list() { take(found) }
+                if !refreshing, case .success(let found) = await DeviceCtl.list() {
+                    take(found)
+                    let hosts = await WiFi.hosts()
+                    if !refreshing { take(wifi: hosts) }
+                }
             }
         }
     }
@@ -182,6 +194,7 @@ final class Store: ObservableObject {
         checkingLocks = true
         listed = false
         defer { refreshing = false; checkingLocks = false }
+        let wifi = Task { await WiFi.hosts() }  // a few seconds, alongside the rest
         switch await DeviceCtl.list() {
         case .failure(let error):
             problem = "devicectl couldn't list the devices: \(error.reason)"
@@ -198,6 +211,7 @@ final class Store: ObservableObject {
         var asking = here.count  // lock answers to come: the spinners go once they're in, whatever the clipboards do
         if asking == 0 { checkingLocks = false }
         await withTaskGroup(of: Answer.self) { group in
+            group.addTask { .wifi(await wifi.value) }
             for device in here {
                 group.addTask { .locked(device.id, await DeviceCtl.locked(udid: device.udid)) }
                 // A watch has no clipboard: devicectl only says it can't.
@@ -213,6 +227,8 @@ final class Store: ObservableObject {
                     if asking == 0 { checkingLocks = false }
                 case .clipboard(let id, let clip):
                     deviceClipboards[id] = clip
+                case .wifi(let hosts):
+                    take(wifi: hosts)
                 }
             }
         }
@@ -223,6 +239,7 @@ final class Store: ObservableObject {
     private enum Answer {
         case locked(String, Bool?)
         case clipboard(String, Clip?)
+        case wifi(Set<String>)
     }
 
     /// A listing: the devices now, and when each one that's here was seen.
@@ -233,11 +250,21 @@ final class Store: ObservableObject {
         let found = found.map { d in
             Device(id: d.id, udid: d.udid, name: d.name, model: d.model ?? before[d.id]?.model, here: d.here,
                    cable: d.cable, lastConnection: d.lastConnection, trusted: d.trusted, kind: d.kind,
-                   osVersion: d.osVersion ?? before[d.id]?.osVersion)
+                   osVersion: d.osVersion ?? before[d.id]?.osVersion, wifiHost: d.wifiHost ?? before[d.id]?.wifiHost)
         }
         devices = found
         for device in found where device.here { lastHere[device.id] = Date() }
         save(found, "devices")
+        save(lastHere, "lastHere")
+    }
+
+    /// The devices on the Wi-Fi: one Xcode can't reach that's there was seen now.
+    private func take(wifi hosts: Set<String>) {
+        wifiHosts = hosts
+        let now = Date()
+        let there = devices.filter(onWiFi)
+        guard !there.isEmpty else { return }
+        for device in there { lastHere[device.id] = now }
         save(lastHere, "lastHere")
     }
 
