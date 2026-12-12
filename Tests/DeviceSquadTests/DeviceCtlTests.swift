@@ -51,6 +51,24 @@ final class DeviceCtlTests: XCTestCase {
         XCTAssertEqual(WiFi.parseHosts("Browsing for _apple-mobdev2._tcp.local.\n"), [])
     }
 
+    /// A phone that has left the Wi-Fi is still in the Bonjour cache for a while: only the hosts still there count.
+    func testWiFiHostsStillThere() async {
+        let found = await WiFi.present(["stellas-phone.local", "big-green-phone.local"]) { $0 == "big-green-phone.local" }
+        XCTAssertEqual(found, ["big-green-phone.local"])
+        let none = await WiFi.present([]) { _ in true }
+        XCTAssertEqual(none, [])
+    }
+
+    /// What ping says of a phone: one that answers, or one asleep that this Mac finds but that doesn't answer, is
+    /// there; one that has left, or whose name no longer resolves, isn't.
+    func testPingFindsPhone() {
+        XCTAssertTrue(WiFi.pingFound(status: 0, output: "64 bytes from 192.168.4.103: icmp_seq=0 ttl=64 time=8.790 ms"))
+        XCTAssertTrue(WiFi.pingFound(status: 2, output: "Request timeout for icmp_seq 0\nRequest timeout for icmp_seq 1"))
+        XCTAssertFalse(WiFi.pingFound(status: 2, output: "ping: sendto: Host is down\nRequest timeout for icmp_seq 0"))
+        XCTAssertFalse(WiFi.pingFound(status: 2, output: "ping: sendto: No route to host"))
+        XCTAssertFalse(WiFi.pingFound(status: 68, output: "ping: cannot resolve stellas-phone.local: Unknown host"))
+    }
+
     func testListingFails() async {
         FakeDeviceCtl { _, _ in (72, "xcrun: error: unable to find utility \"devicectl\"", nil) }.install()
         let missing = await DeviceCtl.list()

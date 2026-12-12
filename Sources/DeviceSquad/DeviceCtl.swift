@@ -231,10 +231,34 @@ enum WiFi {
     static func hosts() async -> Set<String> { await browser() }
 
     /// Listens for the announcements for a few seconds (they come within a second): `dns-sd -Z` gives each one's
-    /// SRV record, which names its host.
+    /// SRV record, which names its host. Only the hosts still on the Wi-Fi count: the answers come from this Mac's
+    /// Bonjour cache, which keeps a phone's announcements for a while after it has left.
     static func browse() async -> Set<String> {
         let (_, out) = await Shell.run("/usr/bin/dns-sd", ["-Z", "_apple-mobdev2._tcp", "local."], timeout: 3)
-        return parseHosts(out)
+        return await present(parseHosts(out))
+    }
+
+    /// The hosts still on the Wi-Fi, all asked at once.
+    static func present(_ hosts: Set<String>, isHere: @escaping @Sendable (String) async -> Bool = { await isHere($0) })
+        async -> Set<String> {
+        await withTaskGroup(of: String?.self) { group in
+            for host in hosts { group.addTask { await isHere(host) ? host : nil } }
+            return await group.reduce(into: []) { found, host in if let host { found.insert(host) } }
+        }
+    }
+
+    /// Whether the host is still on the Wi-Fi: pings it for a few seconds, stopping at the first answer.
+    static func isHere(_ host: String) async -> Bool {
+        let (status, out) = await Shell.run("/sbin/ping", ["-c", "5", "-i", "1", "-t", "5", "-o", host], timeout: 7)
+        return pingFound(status: status, output: out)
+    }
+
+    /// A phone asleep on the Wi-Fi often doesn't answer a ping, but this Mac still finds it there, so the pings just go
+    /// unanswered (exit 2). One that has left can't be found: "Host is down" or "No route to host". Nor can a name
+    /// that no longer resolves (exit 68).
+    static func pingFound(status: Int32, output: String) -> Bool {
+        if status == 0 { return true }
+        return status == 2 && !output.contains("Host is down") && !output.contains("No route to host")
     }
 
     /// `… SRV     0 0 32498 Stellas-phone.local. ; Replace with …`: the host after the port.
