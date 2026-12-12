@@ -220,8 +220,9 @@ enum DeviceCtl {
 }
 
 /// Which devices are on this Mac's Wi-Fi, whether or not Xcode can reach them. An iPhone or iPad announces itself
-/// there for syncing (Bonjour's _apple-mobdev2._tcp) even after it stops announcing itself to Xcode, as one that's been
-/// locked a while does: so one Xcode can't reach that's still announcing is on the Wi-Fi, and unlocking it brings it back.
+/// there for syncing (Bonjour's _apple-mobdev2._tcp) even after it stops announcing itself to Xcode
+/// (_remotepairing._tcp), which one sometimes does for hours: so one Xcode can't reach that's still announcing is on
+/// the Wi-Fi. Unlocking it didn't bring one back; plugging it in for a moment did, and it stayed on the Wi-Fi after.
 enum WiFi {
     /// The names on the Wi-Fi of the devices announcing themselves ("stellas-phone.local"), lowercased. The real
     /// browse, unless the tests put a fake one here.

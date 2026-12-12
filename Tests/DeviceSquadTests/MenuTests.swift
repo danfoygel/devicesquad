@@ -83,7 +83,7 @@ final class MenuTests: XCTestCase {
     }
 
     /// A device Xcode can't reach that's announcing itself on the Wi-Fi all the same: an orange Wi-Fi, "On the
-    /// Wi-Fi: unlock it" under its name, seen now, and its buttons say to unlock it.
+    /// Wi-Fi: plug it in once" under its name, seen now, and its buttons say to plug it in.
     func testOnTheWiFiButNotReachable() async throws {
         FakeDeviceCtl.fixture(locks: [phone.udid: true, pad.udid: false], wifi: ["sams-phone.local", "someone-else.local"])
         let store = makeStore()
@@ -91,10 +91,10 @@ final class MenuTests: XCTestCase {
         let sam = row(store, away)
         XCTAssertFalse(sam.here)
         XCTAssertTrue(sam.onWiFi)
-        XCTAssertEqual(sam.warning, "On the Wi-Fi: unlock it")
-        XCTAssertEqual(sam.connectionHelp, "On this Mac's Wi-Fi, but Xcode can't reach it until it's unlocked")
+        XCTAssertEqual(sam.warning, "On the Wi-Fi: plug it in once")
+        XCTAssertEqual(sam.connectionHelp, "On this Mac's Wi-Fi, but Xcode can't reach it: plugging it in for a moment brings it back")
         XCTAssertEqual(sam.seen(now: Date()), "Now")
-        XCTAssertEqual(sam.screenshot, .init(enabled: false, help: "Sam’s phone is on this Mac's Wi-Fi, but Xcode can't reach it: unlock it, or plug it in"))
+        XCTAssertEqual(sam.screenshot, .init(enabled: false, help: "Sam’s phone is on this Mac's Wi-Fi, but Xcode can't reach it: plug it in for a moment, then it works over the Wi-Fi again"))
         XCTAssertNotNil(store.lastHere[away.id])
         // The ones Xcode reaches say nothing more.
         XCTAssertFalse(row(store, phone).onWiFi)

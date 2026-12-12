@@ -163,8 +163,8 @@ final class Store: ObservableObject {
         return [device.lastConnection, lastHere[device.id]].compactMap { $0 }.max()
     }
 
-    /// On this Mac's Wi-Fi, but Xcode can't reach it: it's stopped announcing itself to Xcode (as one that's been
-    /// locked a while does) but still announces itself for syncing. Unlocking it brings it back.
+    /// On this Mac's Wi-Fi, but Xcode can't reach it: it's stopped announcing itself to Xcode but still announces
+    /// itself for syncing (WiFi). Plugging it in for a moment brings it back.
     func onWiFi(_ device: Device) -> Bool {
         listed && !device.here && device.trusted && device.wifiHost.map(wifiHosts.contains) == true
     }
