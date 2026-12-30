@@ -58,7 +58,7 @@ struct DevicesMenu: View {
     static func emptyText(_ store: Store) -> String {
         if store.refreshing && store.devices.isEmpty { return "Looking for devices…" }
         if !store.devices.isEmpty { return "Every device is hidden." }
-        return "No iPhone, iPad or Apple Watch is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub)."
+        return "No iPhone, iPad or Apple Watch is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub). For an Android phone, turn on USB debugging and plug it in (this Mac needs adb)."
     }
 
     private var header: some View {
@@ -193,15 +193,16 @@ struct DeviceRowState {
 
     /// Under the model, in orange: why Xcode can't reach a device that's otherwise right there.
     var warning: String? {
+        if !device.trusted && device.android { return "Tap Allow on it" }
         if !device.trusted { return "Doesn't trust this Mac" }
         return onWiFi ? "On the Wi-Fi: plug it in once" : nil
     }
 
     var connectionHelp: String {
         if !store.listed { return "Looking…" }
-        if !device.trusted { return "Doesn't trust this Mac" }
+        if !device.trusted { return device.android ? "Hasn't allowed this Mac to use USB debugging" : "Doesn't trust this Mac" }
         if onWiFi { return "On this Mac's Wi-Fi, but Xcode can't reach it: plugging it in for a moment brings it back" }
-        return device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi" : "Xcode can't reach it"
+        return device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi" : device.android ? "Not connected" : "Xcode can't reach it"
     }
 
     var lock: Lock {
@@ -217,6 +218,11 @@ struct DeviceRowState {
     /// network isn't enough.
     private var away: String {
         if !store.listed { return "Still looking for \(title)" }
+        if device.android {
+            return device.trusted
+                ? "\(title) isn't connected: plug it in with USB debugging on, or turn on Wireless debugging if it's paired with adb"
+                : "\(title) hasn't allowed this Mac: unlock it and tap Allow under “Allow USB debugging?” (nothing there? Unplug it and plug it in again)"
+        }
         if !device.trusted {
             return "\(title) doesn't trust this Mac: plug it in, unlock it, and pair it again in Xcode's Devices window"
         }
@@ -255,6 +261,7 @@ struct DeviceRowState {
         case nil:
             return Control(enabled: here,
                            help: !here ? away
+                               : device.android ? "Take a screenshot of the whole page on \(title)'s screen, from where it is now to the bottom: it scrolls the page itself, so scroll it to the top first"
                                : "Take a screenshot of the whole page on \(title)'s screen, top to bottom: it scrolls the page through its mirror in Xcode's Device Hub (DeviceSquad needs the Accessibility permission)")
         }
     }
@@ -267,6 +274,7 @@ struct DeviceRowState {
         switch state {
         case .recording?: help = "Stop and save the recording where macOS saves screenshots, then open it"
         case nil where !here: help = away
+        case nil where device.android: help = "Record \(title)'s screen until you stop it: the phone records it, without sound"
         default: help = "Record \(title)'s screen: its mirror in Xcode's Device Hub, until you stop it (DeviceSquad needs the Screen Recording permission)"
         }
         return Control(enabled: !busy && (state != nil || here), busy: busy, help: help)
@@ -275,6 +283,9 @@ struct DeviceRowState {
     /// Device Hub mirrors a device whether it's locked or not (unlike macOS's iPhone Mirroring, which needs it locked).
     var mirror: Control {
         if !device.mirrors { return cantMirror }
+        if device.android {
+            return Control(enabled: here, help: here ? "Show \(title)'s screen live in scrcpy: click, drag and type on it to use it" : away)
+        }
         return Control(enabled: here,
                 help: here ? "Show \(title)'s screen live in Xcode's Device Hub, locked or not: click and drag on it to use it"
                            : away)
@@ -287,6 +298,9 @@ struct DeviceRowState {
     /// clipboard a device can take.
     func clipboard(_ direction: DeviceCtl.Clipboard) -> Control {
         if device.watch { return Control(enabled: false, help: "") }  // not shown
+        if device.android {
+            return Control(enabled: false, help: here ? "Android keeps its clipboard from other tools. Mirror shares it, for text: what you copy on \(title) goes to this Mac, and ⌘V in the mirror pastes from this Mac" : away)
+        }
         let busy = store.clipping.contains(device.id)
         if direction == .fromDevice {
             let clip = store.deviceClipboards[device.id]
@@ -315,7 +329,7 @@ struct DeviceRowState {
         return Control(enabled: !busy, busy: busy,
                        help: "Open the link on this Mac's clipboard on \(title): \(Store.linkKind(link))\n"
                            + Store.longLink(link)
-                           + (store.locked[device.id] == true ? "\nIt's locked: it asks for the passcode first" : ""))
+                           + (store.locked[device.id] == true ? "\nIt's locked: " + (device.android ? "unlock it to see the page" : "it asks for the passcode first") : ""))
     }
 }
 

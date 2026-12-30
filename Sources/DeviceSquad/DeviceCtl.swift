@@ -21,7 +21,7 @@ struct Device: Codable, Hashable, Identifiable {
     /// settings) stops announcing itself on the Wi-Fi; plugged in, devicectl lists it as unpaired until it's paired
     /// again.
     var trusted = true
-    /// devicectl's deviceType: "iPhone", "iPad" or "appleWatch". Nil for a device saved before it was kept.
+    /// devicectl's deviceType: "iPhone", "iPad" or "appleWatch"; "android" for one adb lists (AndroidCtl). Nil for a device saved before it was kept.
     var kind: String?
     /// Its iOS or watchOS version ("26.6"). Nil for a device saved before it was kept.
     var osVersion: String?
@@ -325,6 +325,12 @@ enum Shell {
     /// one behind that does neither, so a pipe could keep this waiting long after devicectl was gone (and the menu's
     /// spinners with it). A command that ignores being asked to stop is killed outright a few seconds later.
     static func run(_ path: String, _ args: [String], timeout: TimeInterval) async -> (Int32, String) {
+        let (code, data) = await data(path, args, timeout: timeout)
+        return (code, String(decoding: data, as: UTF8.self))
+    }
+
+    /// The same, with the output as it came: a picture, say.
+    static func data(_ path: String, _ args: [String], timeout: TimeInterval) async -> (Int32, Data) {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .utility).async {
                 let file = FileManager.default.temporaryDirectory
@@ -332,7 +338,7 @@ enum Shell {
                 defer { try? FileManager.default.removeItem(at: file) }
                 guard FileManager.default.createFile(atPath: file.path, contents: nil),
                       let output = try? FileHandle(forWritingTo: file) else {
-                    done.resume(returning: (-1, "couldn't make a file for the output"))
+                    done.resume(returning: (-1, Data("couldn't make a file for the output".utf8)))
                     return
                 }
                 let process = Process()
@@ -343,7 +349,7 @@ enum Shell {
                 process.standardInput = FileHandle.nullDevice
                 do { try process.run() } catch {
                     try? output.close()
-                    done.resume(returning: (-1, error.localizedDescription))
+                    done.resume(returning: (-1, Data(error.localizedDescription.utf8)))
                     return
                 }
                 try? output.close()  // the command has its own copy
@@ -355,8 +361,66 @@ enum Shell {
                 stop.cancel()
                 kill.cancel()
                 let data = (try? Data(contentsOf: file)) ?? Data()
-                done.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+                done.resume(returning: (process.terminationStatus, data))
             }
         }
+    }
+
+    /// A command left running until it ends by itself or is stopped, its output (stdout and stderr) kept for then.
+    final class Running: @unchecked Sendable {
+        private let process = Process()
+        private let lock = NSLock()
+        private var result: (Int32, String)?
+        private var waiting: [CheckedContinuation<(Int32, String), Never>] = []
+
+        /// environment: added to this app's own.
+        init(_ path: String, _ args: [String], environment: [String: String] = [:]) throws {
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("devicesquad-\(UUID().uuidString).out")
+            try Data().write(to: file)
+            let output = try FileHandle(forWritingTo: file)
+            defer { try? output.close() }  // the command has its own copy
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = args
+            process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+            process.standardOutput = output
+            process.standardError = output
+            process.standardInput = FileHandle.nullDevice
+            process.terminationHandler = { [self] process in  // holds on to this until the command ends
+                let data = (try? Data(contentsOf: file)) ?? Data()
+                try? FileManager.default.removeItem(at: file)
+                let result = (process.terminationStatus, String(decoding: data, as: UTF8.self))
+                let waiters = lock.withLock { () -> [CheckedContinuation<(Int32, String), Never>] in
+                    self.result = result
+                    defer { waiting = [] }
+                    return waiting
+                }
+                process.terminationHandler = nil
+                waiters.forEach { $0.resume(returning: result) }
+            }
+            do { try process.run() } catch {
+                process.terminationHandler = nil
+                try? FileManager.default.removeItem(at: file)
+                throw error
+            }
+        }
+
+        var pid: pid_t { process.processIdentifier }
+
+        /// Its exit status and output, once it has ended.
+        var finished: (Int32, String)? { lock.withLock { result } }
+
+        /// Waits for it to end.
+        func exit() async -> (Int32, String) {
+            await withCheckedContinuation { done in
+                let result = lock.withLock { () -> (Int32, String)? in
+                    if self.result == nil { waiting.append(done) }
+                    return self.result
+                }
+                if let result { done.resume(returning: result) }
+            }
+        }
+
+        func stop() { if process.isRunning { process.terminate() } }
     }
 }

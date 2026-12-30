@@ -309,7 +309,7 @@ final class MenuTests: XCTestCase {
         none.install()
         let store = makeStore()
         XCTAssertEqual(DevicesMenu.emptyText(store),
-                       "No iPhone, iPad or Apple Watch is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub).")
+                       "No iPhone, iPad or Apple Watch is paired with this Mac. Pair one in Xcode (its Devices window, or Device Hub). For an Android phone, turn on USB debugging and plug it in (this Mac needs adb).")
 
         let gate = Gate()
         FakeDeviceCtl { _, _ in

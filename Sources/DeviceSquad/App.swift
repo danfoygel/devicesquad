@@ -38,7 +38,7 @@ struct MenuLabel: View {
     var body: some View {
         let capturing = store.capturing
         Image(nsImage: MenuIcon.image(recording: capturing))
-            .help(capturing ? "DeviceSquad: capturing a device's screen" : "DeviceSquad: your iPhones and iPads")
+            .help(capturing ? "DeviceSquad: capturing a device's screen" : "DeviceSquad: your iPhones, iPads and Android phones")
     }
 }
 
