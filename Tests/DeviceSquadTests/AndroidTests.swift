@@ -16,8 +16,8 @@ final class FakeAdb: @unchecked Sendable {
         self.answer = { args in
             if let special = answer(args) { return special }
             if args.first == "devices" { return (0, Data(("List of devices attached\n" + devices).utf8)) }
-            if args.last == AndroidCtl.describing {
-                return about[args[1]].map { (0, Data($0.utf8)) } ?? (SIGTERM, Data())
+            if args.last == AndroidCtl.describing, let s = args.firstIndex(of: "-s") {
+                return about[args[s + 1]].map { (0, Data($0.utf8)) } ?? (SIGTERM, Data())
             }
             if args.last?.hasPrefix("dumpsys trust") == true { return (0, Data(AndroidTests.trust(locked: locked).utf8)) }
             return (0, Data())
@@ -62,6 +62,7 @@ final class AndroidTests: XCTestCase {
     override func tearDownWithError() throws {
         DeviceCtl.runner = DeviceCtl.devicectl
         AndroidCtl.runner = AndroidCtl.adb
+        AndroidCtl.browser = AndroidCtl.browse
         WiFi.browser = WiFi.browse
         defaults.removePersistentDomain(forName: suite)
         pasteboard.releaseGlobally()
@@ -163,6 +164,80 @@ final class AndroidTests: XCTestCase {
         XCTAssertEqual(back.map(\.id), [moto.id])
         XCTAssertEqual(back.map(\.udid), ["192.168.1.20:5555"])
         XCTAssertEqual(back.map(\.cable), [false])
+    }
+
+    func testParseAnnouncements() {
+        let text = """
+        _adb-tls-connect._tcp                           PTR     adb-ZT42-Ab3dEf._adb-tls-connect._tcp
+        adb-ZT42-Ab3dEf._adb-tls-connect._tcp           SRV     0 0 37123 Android-2.local. ; Replace with unicast FQDN of target host
+        adb-ZT42-Ab3dEf._adb-tls-connect._tcp           TXT     "v=ADB_SECURE_SERVICE_VERSION"
+        """
+        XCTAssertEqual(AndroidCtl.parseAnnouncements(text), [.init(name: "adb-ZT42-Ab3dEf", address: "Android-2.local:37123")])
+    }
+
+    /// Off the cable, adb lists nothing until it's told to connect to where the phone announces itself.
+    func testConnectsOnTheWiFi() async throws {
+        let (store, moto, _) = try await listed()
+        AndroidCtl.browser = { [.init(name: "adb-ZT42-Ab3dEf", address: "moto.local:37123"),
+                                .init(name: "adb-OTHER-Ab3dEf", address: "other.local:1")] }
+        let lock = NSLock()
+        var tries = 0
+        let adb = FakeAdb(devices: "", about: ["moto.local:37123": Self.about], locked: true) { args in
+            lock.withLock {
+                if args.contains("connect") {
+                    tries += 1  // the first time, adb still has the dead connection from before
+                    return (0, Data((tries == 1 ? "already connected to moto.local:37123" : "connected to moto.local:37123").utf8))
+                }
+                return args.starts(with: ["-P", "5039", "devices"]) && tries == 2 ? (0, Data("moto.local:37123 device model:moto\n".utf8)) : nil
+            }
+        }
+        adb.install()
+        await store.refresh(force: true)
+        let now = try XCTUnwrap(store.devices.first(where: \.android))
+        XCTAssertEqual([now.id, now.udid], [moto.id, "moto.local:37123"])
+        XCTAssertTrue(now.here && !now.cable)
+        XCTAssertEqual(store.locked[moto.id], true)
+        XCTAssertFalse(store.checkingLocks)
+        XCTAssertEqual(store.devices.count, 4)
+        XCTAssertEqual(adb.calls.filter { $0.contains("connect ") },
+                       ["connect", "disconnect", "connect"].map { "-P 5039 \($0) moto.local:37123" })
+        // It's on DeviceSquad's own server, so that's where its commands go.
+        XCTAssertTrue(adb.calls.contains { $0.hasPrefix("-P 5039 -s moto.local:37123 shell dumpsys trust") })
+    }
+
+    func testStaysAwayWhenItWontConnect() async throws {
+        let (store, _, _) = try await listed()
+        AndroidCtl.browser = { [.init(name: "adb-ZT42-Ab3dEf", address: "moto.local:37123")] }
+        FakeAdb(devices: "") { $0.contains("connect") ? (0, Data("failed to connect to moto.local:37123".utf8)) : nil }.install()
+        await store.refresh(force: true)
+        XCTAssertEqual(store.devices.first(where: \.android)?.here, false)
+    }
+
+    /// Wireless debugging is turned on once on each network while it's plugged in, and never over the Wi-Fi.
+    func testTurnsOnWirelessDebugging() async throws {
+        func asked(_ adb: FakeAdb) -> Int { adb.calls.filter { $0.contains("settings put global adb_wifi_enabled 1") }.count }
+        func on(_ address: String) -> ([String]) -> (Int32, Data)? {
+            { $0.last?.hasPrefix("ip -4") == true ? (0, Data("36: wlan0    inet \(address) brd 1.2.3.4 scope global wlan0".utf8)) : nil }
+        }
+        let (store, _, adb) = try await listed(answer: on("192.168.2.30/24"))
+        await store.refresh(force: true)
+        XCTAssertEqual(asked(adb), 1)
+        // Between networks: not yet. Then on another one, where Android has turned it off.
+        for (address, times) in [(nil, 0), ("192.168.1.20/24", 1)] as [(String?, Int)] {
+            let moved = FakeAdb(devices: Self.onCable, about: ["ZT42": Self.about], answer: address.map(on) ?? { _ in nil })
+            moved.install()
+            await store.refresh(force: true)
+            await store.refresh(force: true)
+            XCTAssertEqual(asked(moved), times)
+        }
+        let wifi = FakeAdb(devices: Self.onWiFi, about: ["192.168.1.20:5555": Self.about])
+        wifi.install()
+        await store.refresh(force: true)
+        XCTAssertEqual(asked(wifi), 0)
+        let again = FakeAdb(devices: Self.onCable, about: ["ZT42": Self.about], answer: on("192.168.1.20/24"))
+        again.install()
+        await store.refresh(force: true)
+        XCTAssertEqual(asked(again), 1)
     }
 
     func testCableBeforeWiFi() async {

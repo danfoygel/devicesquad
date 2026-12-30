@@ -24,6 +24,7 @@ cat >"$app/Contents/Info.plist" <<EOF
     <key>CFBundleVersion</key><string>$version</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>DeviceSquad connects to your Android phones on the Wi-Fi.</string>
 </dict>
 </plist>
 EOF

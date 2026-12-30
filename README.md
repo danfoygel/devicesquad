@@ -116,8 +116,14 @@ Then, once for each phone:
 3. **Plug it in**, unlock it, and tap **Allow** when it asks *Allow USB debugging?* Until you do, DeviceSquad says **Tap
    Allow on it** under its name.
 
-To use it without the cable (Android 11 or later), turn on **Wireless debugging** in Developer options and pair it with
-`adb pair`. It's the same row in the menu either way.
+   Tick **Always allow from this computer**: the Wi-Fi needs it.
+
+To use it without the cable (Android 11 or later), open DeviceSquad's menu while it's plugged in and on the same Wi-Fi as
+your Mac (a guest network usually can't reach it). DeviceSquad turns on the phone's **Wireless debugging**; the first time on each network the phone asks, so tick
+**Always allow on this network** and tap **Allow**. Then unplug it. If the Mac asks whether DeviceSquad can find
+devices on your local network, click **Allow**, then open the menu again. It's the same row in the menu either way, and takes a
+few seconds to turn green when you open the menu. Android turns Wireless debugging off when the phone restarts or changes
+network: plug it in and open the menu again.
 
 What's different from an iPhone:
 
@@ -252,6 +258,7 @@ For Android devices it comes from `adb` (`Sources/DeviceSquad/Android.swift`):
 | What | How |
 |---|---|
 | The devices | `adb devices -l`, then each one's `getprop` and its `device_name` setting; one row for each `ro.serialno`, on a cable or the Wi-Fi |
+| On the Wi-Fi | on a cable, `settings put global adb_wifi_enabled 1`; off it, `dns-sd -Z _adb-tls-connect._tcp` for where the phone is, then `adb connect`, on an `adb` server of DeviceSquad's own (port 5039): macOS may keep the shared one off the local network, depending on which app started it |
 | Locked | `dumpsys trust`: `deviceLocked` for the current user, else `isKeyguardShowing` in `dumpsys window`. Neither is a documented format |
 | Screenshot | `adb exec-out screencap -p`, after waking the screen if it's off |
 | Open URL | `adb shell am start -a android.intent.action.VIEW -d '<url>'` |
