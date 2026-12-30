@@ -198,22 +198,22 @@ final class StoreTests: XCTestCase {
         store.showDemo()
         await store.refresh(force: true)
         XCTAssertTrue(fake.calls.isEmpty)
-        XCTAssertEqual(store.devices.count, 5)
+        XCTAssertEqual(store.devices.count, 6)
     }
 
     /// Sorted by the names the menu shows (nicknames), the hidden ones left out unless asked for.
     func testShownDevices() {
         let store = makeStore()
         store.showDemo()   // 1 is nicknamed "QA iPhone"
-        XCTAssertEqual(store.shown.map(store.title), ["Beta iPhone", "Design iPad", "Old iPad", "QA iPhone", "Test iPhone SE"])
+        XCTAssertEqual(store.shown.map(store.title), ["Beta iPhone", "Design iPad", "Old iPad", "QA iPhone", "Test iPhone SE", "Test Pixel"])
         let ipad = store.devices.first { $0.id == "2" }!
         store.setHidden(ipad, true)
-        XCTAssertEqual(store.shown.map(\.id), ["4", "5", "1", "3"])
+        XCTAssertEqual(store.shown.map(\.id), ["4", "5", "1", "3", "6"])
         store.showHidden = true
-        XCTAssertEqual(store.shown.map(\.id), ["4", "2", "5", "1", "3"])
+        XCTAssertEqual(store.shown.map(\.id), ["4", "2", "5", "1", "3", "6"])
         store.setHidden(ipad, false)
         store.showHidden = false
-        XCTAssertEqual(store.shown.count, 5)
+        XCTAssertEqual(store.shown.count, 6)
     }
 
     // MARK: Screenshot

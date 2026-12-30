@@ -1,6 +1,6 @@
 # DeviceSquad
 
-**All your iPhones and iPads, one click away in the menubar.**
+**All your iPhones, iPads and Android phones, one click away in the menubar.**
 
 If you build iOS apps, you probably have a pile of test devices: your own phone, an older iPhone for testing, an iPad,
 a beta device. DeviceSquad answers the questions you keep picking them up to check: *which ones are around? Which ones
@@ -10,7 +10,7 @@ them without touching the device, AirDropping files or opening Xcode's windows y
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.png">
-    <img src="docs/demo.png" width="800" alt="The DeviceSquad menu: five devices, each with when it was last seen and Screenshot, Long Shot, Record, Mirror, Copy, Paste and Open URL buttons">
+    <img src="docs/demo.png" width="800" alt="The DeviceSquad menu: six devices, one of them an Android phone, each with when it was last seen and Screenshot, Long Shot, Record, Mirror, Copy, Paste and Open URL buttons">
   </picture>
 </p>
 
@@ -98,6 +98,40 @@ too.
 A device can lose its pairing, after some iOS updates or a reset of its Location & Privacy settings. DeviceSquad still
 lists it but says **Doesn't trust this Mac** under its name, and its buttons are greyed out. Do the steps above again
 to pair it back.
+
+### Android phones
+
+Android phones and tablets are in the same list, with the same buttons. They need Google's `adb` on the Mac (Android
+Studio's is used if you have it), and [scrcpy](https://github.com/Genymobile/scrcpy) for **Mirror**:
+
+```bash
+brew install --cask android-platform-tools
+brew install scrcpy
+```
+
+Then, once for each phone:
+
+1. **Turn on Developer options**: in **Settings › About phone**, tap **Build number** seven times.
+2. **Turn on USB debugging** in **Settings › System › Developer options**. (Some makers put these elsewhere.)
+3. **Plug it in**, unlock it, and tap **Allow** when it asks *Allow USB debugging?* Until you do, DeviceSquad says **Tap
+   Allow on it** under its name.
+
+To use it without the cable (Android 11 or later), turn on **Wireless debugging** in Developer options and pair it with
+`adb pair`. It's the same row in the menu either way.
+
+What's different from an iPhone:
+
+- **Screenshot** and **Record** turn the screen on if it's off. Screens an app protects (a banking app, a film) come out
+  black.
+- **Record** is made by the phone itself: no mirror and no Screen Recording permission. It has no sound, and a stretch
+  at the end where nothing on the screen moves is left out. Older versions of Android stop after 3 minutes, and the
+  menu says so; newer ones can go on for 3 hours.
+- **Long Shot** needs no mirror or Accessibility permission, and leaves your pointer alone. It starts from where the page
+  is, so scroll it to the top first.
+- **Copy** and **Paste** are greyed out: Android keeps its clipboard from other tools. **Mirror** shares it, for text.
+- **Open URL** on a locked phone opens the link behind the lock screen: unlock it to see it.
+- `adb` only knows the phones connected now, so DeviceSquad remembers the others itself. Hide one you no longer have.
+  Emulators aren't listed.
 
 ### Mirror vs. iPhone Mirroring
 
@@ -200,7 +234,7 @@ DeviceSquad keeps its state (the last list, last-seen times, nicknames, hidden d
 
 ### How it works
 
-Everything comes from `xcrun devicectl`, the same source as Xcode's Device Hub.
+For iPhones, iPads and Apple Watches everything comes from `xcrun devicectl`, the same source as Xcode's Device Hub.
 
 | What | How |
 |---|---|
@@ -212,6 +246,18 @@ Everything comes from `xcrun devicectl`, the same source as Xcode's Device Hub.
 | Mirror | opens `devices://device/open?id=<CoreDevice identifier>` (devicectl's `screenViewingURL`), which Device Hub handles |
 | Long Shot | opens the mirror, taps its status bar (to the top), then takes turns: `devicectl device capture screenshot` (the full-resolution screen) and a slow swipe up the mirror window (mouse events through the login session, with the mirror brought to the front through accessibility and the pointer put back after; holding still before letting go so the page doesn't fling), until a screenshot matches the one before; one that doesn't line up with the one before is taken again a moment later, and if it still doesn't, joined at the distance the other swipes scrolled. The screenshots are lined up by where their rows match and joined halfway down each overlap, so bars floating over the page don't repeat; each row's right edge comes from whichever overlapping screenshot has no scroll bar there. `-wide.png` cuts the tall picture into pages no taller than the screen, choosing the cuts together: each in a row that's blank all the way across (as far from text as the gap allows), each page as full as it can be from the top down, and through something only when a whole screen's height has no gap; shorter pages are filled out with their own background |
 | Record | a real iPhone's screen can't be recorded directly (`devicectl`'s screen-record and Device Hub's Record Screen are for Simulators only), so it opens the mirror, finds its window (titled with the device's name when the window server says so, else the Device Hub window that opened, else the one the mirror URL brought to the front) and records it with ScreenCaptureKit's `SCRecordingOutput` |
+
+For Android devices it comes from `adb` (`Sources/DeviceSquad/Android.swift`):
+
+| What | How |
+|---|---|
+| The devices | `adb devices -l`, then each one's `getprop` and its `device_name` setting; one row for each `ro.serialno`, on a cable or the Wi-Fi |
+| Locked | `dumpsys trust`: `deviceLocked` for the current user, else `isKeyguardShowing` in `dumpsys window`. Neither is a documented format |
+| Screenshot | `adb exec-out screencap -p`, after waking the screen if it's off |
+| Open URL | `adb shell am start -a android.intent.action.VIEW -d '<url>'` |
+| Record | `adb shell screenrecord`, stopped with `pkill -INT` so it finishes the file, then `adb pull` |
+| Long Shot | the same screenshots and stitching, scrolled with `adb shell input swipe` |
+| Mirror | `scrcpy --no-audio` |
 
 ## License
 

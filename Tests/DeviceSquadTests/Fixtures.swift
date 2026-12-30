@@ -84,8 +84,9 @@ final class FakeDeviceCtl: @unchecked Sendable {
     }
 
     /// Puts this fake in devicectl's place, and in the Wi-Fi browse's, until the test's tearDown puts the real ones
-    /// back.
+    /// back. There's no adb, unless a test installs a FakeAdb after this.
     func install() {
+        AndroidCtl.runner = { _, _ in AndroidCtl.missing }
         DeviceCtl.runner = { args, _ in await self.run(args) }
         WiFi.browser = { self.lock.withLock { self.wifi } }
     }
@@ -171,6 +172,10 @@ extension FakeDeviceCtl {
 final class FakeServices: @unchecked Sendable {
     private let lock = NSLock()
     private var _opened: [URL] = []
+    /// The Android devices recorded, and mirrored (with the title), and why a mirror doesn't open, if it shouldn't.
+    private(set) var androidRecorded: [Device] = []
+    private(set) var androidMirrored: [String] = []
+    var androidMirrorError: String?
     private var _recorded: [(name: String, before: [CGWindowID])] = []
     /// Whether Device Hub is installed.
     var hubInstalled = true
@@ -231,6 +236,15 @@ final class FakeServices: @unchecked Sendable {
                 self.lock.withLock { self.recorders.append(recorder) }
                 return recorder
             },
+            recordAndroid: { device, url in
+                if let error = self.startError { throw error }
+                let recorder = FakeRecorder(url: url)
+                self.lock.withLock { self.androidRecorded.append(device); self.recorders.append(recorder) }
+                return recorder
+            },
+            mirrorAndroid: { _, title in
+                self.lock.withLock { self.androidMirrored.append(title); return self.androidMirrorError }
+            },
             canTouch: { _ in self.touchAllowed },
             mirrorWindow: { _, _ in self.mirrorWindow },
             swipe: { window, from, to in
@@ -261,6 +275,7 @@ final class FakeRecorder: MirrorRecording, @unchecked Sendable {
     let url: URL
     var stoppedByItself: ((Error?) -> Void)?
     var stopError: Error?
+    var note: String?
     /// Whether stopping writes the video (it stopped, but nothing was written, when not).
     var writesVideo = true
     private(set) var stops = 0

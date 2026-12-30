@@ -2,14 +2,21 @@ import AppKit
 import AVFoundation
 import ScreenCaptureKit
 
-/// A recording of a device's mirror under way: MirrorRecorder, or the tests' stand-in for it.
+/// A recording under way: of a device's mirror (MirrorRecorder), of an Android device's screen (AndroidRecorder), or
+/// the tests' stand-in for one.
 protocol MirrorRecording: AnyObject {
     /// Where the video is being written.
     var url: URL { get }
     /// Called on the main thread when the recording stops by itself (its window closed, say), with why.
     var stoppedByItself: ((Error?) -> Void)? { get set }
+    /// Something to know about the video once it's saved: nil when there's nothing.
+    var note: String? { get }
     /// Stops and waits until the video is written.
     func stop() async throws
+}
+
+extension MirrorRecording {
+    var note: String? { nil }
 }
 
 /// One of Device Hub's windows, as MirrorRecorder.window sees it: which of them is a device's mirror.

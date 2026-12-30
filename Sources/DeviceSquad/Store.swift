@@ -100,6 +100,16 @@ final class Store: ObservableObject {
         /// that were there `before` it opened) to a video at url.
         var record: (_ deviceName: String, _ before: [CGWindowID], _ url: URL) async throws -> MirrorRecording
             = Store.recordMirror
+        /// Starts recording an Android device's screen, on the device, for a video at url.
+        var recordAndroid: (_ device: Device, _ url: URL) async throws -> MirrorRecording = { device, url in
+            let recorder = AndroidRecorder(serial: device.udid, url: url)
+            try await recorder.start()
+            return recorder
+        }
+        /// Shows an Android device's mirror (scrcpy) until its window closes: nil, or why it didn't open.
+        var mirrorAndroid: (_ device: Device, _ title: String) async -> String? = {
+            await AndroidMirror.show($0, title: $1)
+        }
         /// Whether DeviceSquad may touch a device through its mirror (the Accessibility permission); ask: if not,
         /// ask for it.
         var canTouch: (_ ask: Bool) -> Bool = MirrorControl.allowed
@@ -176,12 +186,28 @@ final class Store: ObservableObject {
         Task {
             while true {
                 try? await Task.sleep(nanoseconds: Self.pollEvery * 1_000_000_000)
-                if !refreshing, case .success(let found) = await DeviceCtl.list() {
+                if !refreshing, let found = await list().devices {
                     take(found)
                     let hosts = await WiFi.hosts()
                     if !refreshing { take(wifi: hosts) }
                 }
             }
+        }
+    }
+
+    /// Every device, from devicectl and adb at once; and why devicectl couldn't say, if it couldn't. Then the devices
+    /// are nil, unless an Android device is connected: that one still works, with the iPhones known before away.
+    private func list() async -> (devices: [Device]?, problem: String?) {
+        let saved = devices
+        async let android = AndroidCtl.list(saved: saved.filter(\.android))
+        switch await DeviceCtl.list() {
+        case .success(let found):
+            return (found + (await android), nil)
+        case .failure(let error):
+            let android = await android
+            let connected = android.contains { $0.here || !$0.trusted }
+            return (connected ? saved.filter { !$0.android }.map(\.gone) + android : nil,
+                    "devicectl couldn't list the devices: \(error.reason)")
         }
     }
 
@@ -195,17 +221,13 @@ final class Store: ObservableObject {
         listed = false
         defer { refreshing = false; checkingLocks = false }
         let wifi = Task { await WiFi.hosts() }  // a few seconds, alongside the rest
-        switch await DeviceCtl.list() {
-        case .failure(let error):
-            problem = "devicectl couldn't list the devices: \(error.reason)"
-            return
-        case .success(let found):
-            problem = nil
-            take(found)
-            listed = true
-        }
+        let found = await list()
+        problem = found.problem
+        guard let devices = found.devices else { return }
+        take(devices)
+        listed = true
         locked = [:]
-        let here = devices.filter(\.here)
+        let here = self.devices.filter(\.here)
         // A clipboard keeps its last answer until the new one comes (half a second), so Copy doesn't flicker.
         deviceClipboards = deviceClipboards.filter { id, _ in here.contains { $0.id == id } }
         var asking = here.count  // lock answers to come: the spinners go once they're in, whatever the clipboards do
@@ -213,9 +235,9 @@ final class Store: ObservableObject {
         await withTaskGroup(of: Answer.self) { group in
             group.addTask { .wifi(await wifi.value) }
             for device in here {
-                group.addTask { .locked(device.id, await DeviceCtl.locked(udid: device.udid)) }
-                // A watch has no clipboard: devicectl only says it can't.
-                if !device.watch {
+                group.addTask { .locked(device.id, await device.isLocked()) }
+                // A watch has no clipboard, and Android doesn't let adb see one.
+                if !device.watch && !device.android {
                     group.addTask { .clipboard(device.id, await DeviceCtl.clipboardInfo(udid: device.udid)) }
                 }
             }
@@ -274,9 +296,9 @@ final class Store: ObservableObject {
         demo = true
         let now = Date()
         func device(_ id: String, _ name: String, _ model: String, here: Bool = false, cable: Bool = false,
-                    hoursAgo: Double = 0) -> Device {
+                    hoursAgo: Double = 0, kind: String? = nil) -> Device {
             Device(id: id, udid: id, name: name, model: model, here: here, cable: cable,
-                   lastConnection: now.addingTimeInterval(-hoursAgo * 3600))
+                   lastConnection: now.addingTimeInterval(-hoursAgo * 3600), kind: kind)
         }
         devices = [
             device("1", "iPhone", "iPhone 17 Pro", here: true),
@@ -284,6 +306,7 @@ final class Store: ObservableObject {
             device("3", "Test iPhone SE", "iPhone SE (3rd generation)", hoursAgo: 3),
             device("4", "Beta iPhone", "iPhone 16", here: true),
             device("5", "Old iPad", "iPad Air (5th generation)", hoursAgo: 24 * 6),
+            device("6", "Test Pixel", "Google Pixel 9", here: true, cable: true, kind: "android"),
         ]
         nicknames = ["1": "QA iPhone"]
         locked = ["1": true, "2": true, "4": false]
@@ -315,7 +338,7 @@ final class Store: ObservableObject {
         shooting.insert(device.id)
         defer { shooting.remove(device.id) }
         let path = Self.capturePath(for: title(device), ext: "png", in: folder ?? Self.captureFolder())
-        if let error = await DeviceCtl.screenshot(udid: device.udid, to: path) {
+        if let error = await device.screenshot(to: path) {
             outcome = Outcome(error: "\(title(device))'s screenshot: \(error)")
             return
         }
@@ -360,17 +383,20 @@ final class Store: ObservableObject {
             outcome = Outcome(error: "There's no link on this Mac's clipboard: copy one first")
             return
         }
-        let wasLocked = locked[device.id] == true
+        // An Android device opens it behind its lock screen, without asking for the PIN.
+        let behindLock = device.android && locked[device.id] == true
+        let wasLocked = !device.android && locked[device.id] == true
         outcome = wasLocked ? Outcome(note: "Unlock \(name) to open \(Self.shortLink(url))", symbol: "lock") : nil
         opening.insert(device.id)
         defer { opening.remove(device.id) }
-        if let error = await DeviceCtl.open(url, udid: device.udid) {
+        if let error = await device.open(url) {
             let why = wasLocked && error.hasPrefix("it's not answering") ? "it wasn't unlocked in time" : error
             outcome = Outcome(error: "Couldn't open \(Self.shortLink(url)) on \(name): \(why)")
             return
         }
         if wasLocked { locked[device.id] = false }  // it had to be unlocked to open
-        outcome = Outcome(note: "Opened \(Self.shortLink(url)) on \(name)", symbol: "link")
+        outcome = Outcome(note: "Opened \(Self.shortLink(url)) on \(name)" + (behindLock ? ": unlock it to see it" : ""),
+                          symbol: "link")
     }
 
     /// Reads this Mac's clipboard into canPaste and clipboardLink, when it has changed since the last read (cheap
@@ -497,9 +523,13 @@ final class Store: ObservableObject {
     }
 
     /// A live view of a device's screen, with Home, Screenshot and Rotate: Xcode's Device Hub opened on it. Whether
-    /// it opened.
+    /// it opened. An Android device's is scrcpy, which opens in a moment.
     @discardableResult
     func mirror(_ device: Device) -> Bool {
+        if device.android {
+            Task { await mirrorAndroid(device) }
+            return true
+        }
         guard let url = Self.mirrorURL(for: device), services.canOpen(url) else {
             outcome = Outcome(error: "Mirroring needs Xcode's Device Hub, which isn't installed")
             return false
@@ -508,28 +538,38 @@ final class Store: ObservableObject {
         return services.open(url)
     }
 
-    /// Starts recording a device's screen until stopRecording: its mirror in Device Hub, since a real iPhone's screen
+    /// An Android device's mirror, until its window closes.
+    func mirrorAndroid(_ device: Device) async {
+        outcome = nil
+        if let error = await services.mirrorAndroid(device, title(device)) {
+            outcome = Outcome(error: "Couldn't mirror \(title(device)): \(error)")
+        }
+    }
+
+    /// Starts recording a device's screen until stopRecording: an Android device records its own screen; else its mirror in Device Hub, since a real iPhone's screen
     /// can't be recorded directly (devicectl's screen-record and Device Hub's Record Screen are for Simulators).
     func startRecording(_ device: Device) async {
         guard recording[device.id] == nil else { return }
-        guard #available(macOS 15.0, *) else {
-            outcome = Outcome(error: "Recording needs macOS 15 or later")
-            return
+        var before: [CGWindowID] = []
+        if !device.android {
+            guard #available(macOS 15.0, *) else {
+                outcome = Outcome(error: "Recording needs macOS 15 or later")
+                return
+            }
+            before = services.deviceHubWindows()
+            guard mirror(device) else { return }
         }
         recording[device.id] = .starting
-        let before = services.deviceHubWindows()
-        guard mirror(device) else {
-            recording[device.id] = nil
-            return
-        }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("devicesquad-\(UUID().uuidString).mp4")
         let recorder: MirrorRecording
         do {
             // The mirror window is titled with the device's own name ("Big Phone – iOS 27.2.1"), not a nickname.
-            recorder = try await services.record(device.name, before, url)
+            recorder = device.android ? try await services.recordAndroid(device, url)
+                                      : try await services.record(device.name, before, url)
         } catch {
             recording[device.id] = nil
-            outcome = Outcome(error: error.localizedDescription)
+            outcome = Outcome(error: device.android ? "Couldn't record \(title(device)): \(error.localizedDescription)"
+                                                    : error.localizedDescription)
             return
         }
         recorder.stoppedByItself = { [weak self] _ in Task { await self?.stopRecording(device) } }
@@ -551,7 +591,7 @@ final class Store: ObservableObject {
             let saved = URL(fileURLWithPath: Self.capturePath(for: title(device), at: since, ext: "mp4",
                                                               in: folder ?? Self.captureFolder()))
             try FileManager.default.moveItem(at: recorder.url, to: saved)
-            outcome = Outcome(path: saved.path)
+            outcome = Outcome(path: saved.path, warning: recorder.note)
             if showFiles { _ = services.open(saved) }
         } catch {
             outcome = Outcome(error: "\(title(device))'s recording didn't save: \(error.localizedDescription)")
@@ -574,33 +614,39 @@ final class Store: ObservableObject {
     /// Device Hub (which lets this Mac control it), the page scrolled to the top, then a screenshot and a swipe up at
     /// a time until the page stops moving (or stopLongShot), stitched into one tall picture saved where macOS saves
     /// screenshots. Each touch moves the pointer to the mirror for a moment (Device Hub takes only events as if from
-    /// the mouse), so the menu is closed first, and opening it again pauses the scrolling (to click Stop).
+    /// the mouse), so the menu is closed first, and opening it again pauses the scrolling (to click Stop). An Android
+    /// device takes its swipes from adb, with no mirror, permission or pointer; nothing takes every page to its top
+    /// there, so it starts from where the page is.
     func longShot(_ device: Device) async {
         guard longShots[device.id] == nil else { return }
         let name = title(device)
-        guard services.canTouch(true) else {
+        guard device.android || services.canTouch(true) else {
             outcome = Outcome(error: "To scroll \(name), DeviceSquad needs the Accessibility permission: turn it on in System Settings › Privacy & Security › Accessibility, then click Long Shot again (if it's on already, quit and reopen DeviceSquad)")
             return
         }
         longShots[device.id] = .starting
         defer { longShots[device.id] = nil }
         outcome = nil
-        let before = services.deviceHubWindows()
-        guard mirror(device) else { return }
-        // The mirror window is titled with the device's own name, not a nickname.
-        guard let window = await services.mirrorWindow(device.name, before) else {
-            outcome = Outcome(error: "Device Hub's mirror of \(name) didn't open")
-            return
+        var mirrorWindow: CGWindowID?
+        if !device.android {
+            let before = services.deviceHubWindows()
+            guard mirror(device) else { return }
+            // The mirror window is titled with the device's own name, not a nickname.
+            guard let window = await services.mirrorWindow(device.name, before) else {
+                outcome = Outcome(error: "Device Hub's mirror of \(name) didn't open")
+                return
+            }
+            mirrorWindow = window
+            services.closeMenu()
+            await services.pause(2)  // the mirror takes a moment to start showing the screen
+            if let why = await services.tap(window, Self.statusBar) {
+                outcome = Outcome(error: "Couldn't scroll \(name): \(why)")
+                return
+            }
+            // iOS shows a "viewed remotely from Mac" banner over the top of the screen as the mirror starts: the
+            // first screenshot, the top of the picture, waits for it to go.
+            await services.pause(4)
         }
-        services.closeMenu()
-        await services.pause(2)  // the mirror takes a moment to start showing the screen
-        if let why = await services.tap(window, Self.statusBar) {
-            outcome = Outcome(error: "Couldn't scroll \(name): \(why)")
-            return
-        }
-        // iOS shows a "viewed remotely from Mac" banner over the top of the screen as the mirror starts: the first
-        // screenshot, the top of the picture, waits for it to go.
-        await services.pause(4)
 
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("devicesquad-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -612,19 +658,26 @@ final class Store: ObservableObject {
         func shoot() async -> Result<(path: String, rows: Stitch.Rows), DeviceError> {
             let path = scratch.appendingPathComponent("\(count).png").path
             count += 1
-            if let error = await DeviceCtl.screenshot(udid: device.udid, to: path) {
+            if let error = await device.screenshot(to: path) {
                 return .failure(DeviceError(code: 1, output: error))
             }
             guard let rows = await Task.detached(operation: { Stitch.rows(at: path) }).value else {
                 return .failure(DeviceError(code: 1, output: "its screenshot couldn't be read"))
             }
+            screenSize = CGSize(width: rows.width, height: rows.height)
             return .success((path, rows))
         }
-        // The next swipe, once the menu's closed (it's open to click Stop): false when it's stopped, or can't swipe.
+        var screenSize = CGSize.zero  // the last screenshot's
+        func swipe() async -> String? {
+            if let mirrorWindow { return await services.swipe(mirrorWindow, Self.swipeFrom, Self.swipeTo) }
+            return await AndroidCtl.swipe(from: Self.swipeFrom, to: Self.swipeTo, size: screenSize, serial: device.udid)
+        }
+        // The next swipe, once the menu's closed (it's open to click Stop, and in the way of a mirror's swipe): false
+        // when it's stopped, or can't swipe.
         func advance() async -> Bool {
-            while services.menuOpen(), case .scrolling = longShots[device.id] { await services.pause(0.3) }
+            while mirrorWindow != nil, services.menuOpen(), case .scrolling = longShots[device.id] { await services.pause(0.3) }
             guard case .scrolling = longShots[device.id] else { return false }
-            if let why = await services.swipe(window, Self.swipeFrom, Self.swipeTo) {
+            if let why = await swipe() {
                 stopped = why
                 return false
             }

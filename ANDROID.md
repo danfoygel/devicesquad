@@ -1,10 +1,19 @@
 # Android support: what would carry over
 
-An investigation into which of DeviceSquad's features could also work with Android phones and tablets. Nothing here is
-implemented. It comes from reading Android's docs and source, not from testing on a device, so the commands below
-should be tried on real phones before building on them.
+The investigation behind DeviceSquad's Android support, kept for its reasoning and sources. It was written from Android's
+docs and source before any of it was built: the device list, Screenshot, Open URL, Record, Mirror, Long Shot and the
+locked indicator now work ([Android.swift](Sources/DeviceSquad/Android.swift), and the README says how). Copy and Paste
+don't.
 
-Every feature today runs `xcrun devicectl` ([DeviceCtl.swift](Sources/DeviceSquad/DeviceCtl.swift)). On Android, `adb`
+What a moto g (2025) on Android 16 settled:
+
+- `screenrecord` takes a `--time-limit` over 180 s: its help says 0 removes the limit, which is how DeviceSquad tells.
+- `adb shell cmd clipboard` still says "No shell command implementation".
+- `dumpsys trust` says `deviceLocked` for each user, and it was right with the phone locked and unlocked. Other makers'
+  phones haven't been tried.
+- With the screen off, `screencap` gives a black picture and `screenrecord` fails with `INVALID_LAYER_STACK`.
+
+Every iPhone feature runs `xcrun devicectl` ([DeviceCtl.swift](Sources/DeviceSquad/DeviceCtl.swift)). On Android, `adb`
 from Google's platform-tools covers most of the same ground, and the open-source mirroring tool
 [scrcpy](https://github.com/Genymobile/scrcpy) covers the rest.
 
@@ -55,14 +64,6 @@ from Google's platform-tools covers most of the same ground, and the open-source
 
 A natural first step for the code would be to put the device commands behind a protocol (an iOS version and an
 Android version), so the menu and store work with either kind of device.
-
-## Still to check on a real phone
-
-- Whether `screenrecord --time-limit` accepts more than 180 s on Android 14 and later (an
-  [issue tracker thread](https://issuetracker.google.com/issues/152628934) said the limit would be lifted; AOSP's
-  `screenrecord.cpp` on main still says 180).
-- Whether `adb shell cmd clipboard` works on any current phone (it doesn't on an API 35 emulator).
-- Which `dumpsys` fields report the lock screen reliably across a few phone makers.
 
 ## Sources
 
