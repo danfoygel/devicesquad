@@ -142,6 +142,15 @@ final class Store: ObservableObject {
     private let folder: String?
     private let services: Services
     private var polling = false
+    /// How long to wait before each try at the Android devices after launch or waking, in seconds: the Wi-Fi may not be
+    /// back yet, and just after a restart the Mac is too busy for a phone to answer in time.
+    static let reconnectAfter: [Double] = [0, 5, 15, 30, 60]
+    /// Those tries, while they last; and which set of them is the latest: a new one replaces the one before.
+    private(set) var reconnecting: Task<Void, Never>?
+    private var reconnects = 0
+    /// Connecting to Android devices now: whoever else wants to waits for the same answer, as a second `adb connect`
+    /// would drop the first one's connection.
+    private var connecting: Task<(devices: [Device]?, failed: Bool), Never>?
     /// Made-up devices for the README's screenshots (`--snapshot <dir> --demo`): it asks devicectl nothing.
     private var demo = false
 
@@ -181,10 +190,15 @@ final class Store: ObservableObject {
         listed && !device.here && device.trusted && device.wifiHost.map(wifiHosts.contains) == true
     }
 
-    /// Asks every few minutes, the list only (it wakes no device), for "last seen".
-    func startPolling() {
+    /// Asks every few minutes, the list only (it wakes no device), for "last seen". And connects to the Android devices
+    /// again now and whenever the Mac wakes (`wakes` says when): restarting or sleeping drops their connections.
+    func startPolling(wakes: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         guard !polling else { return }
         polling = true
+        reconnect(after: Self.reconnectAfter)
+        _ = wakes.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconnect(after: Self.reconnectAfter) }
+        }
         Task {
             while true {
                 try? await Task.sleep(nanoseconds: Self.pollEvery * 1_000_000_000)
@@ -192,7 +206,7 @@ final class Store: ObservableObject {
                     take(found)
                     let hosts = await WiFi.hosts()
                     if !refreshing { take(wifi: hosts) }
-                    if let android = await reconnected(), !refreshing { take(android: android) }
+                    if let android = await reconnected().devices, !refreshing { take(android: android) }
                     await turnOnAndroidWiFi()
                 }
             }
@@ -238,7 +252,10 @@ final class Store: ObservableObject {
         if asking == 0 { checkingLocks = false }
         await withTaskGroup(of: Answer.self) { group in
             group.addTask { .wifi(await wifi.value) }
-            group.addTask { .android(await self.reconnected()) }
+            group.addTask {
+                let (devices, failed) = await self.reconnected()
+                return .android(devices, failed: failed)
+            }
             for device in here {
                 group.addTask { .locked(device.id, await device.isLocked()) }
                 // A watch has no clipboard, and Android doesn't let adb see one.
@@ -256,7 +273,9 @@ final class Store: ObservableObject {
                     deviceClipboards[id] = clip
                 case .wifi(let hosts):
                     take(wifi: hosts)
-                case .android(let found):
+                case .android(let found, let failed):
+                    // It's there but didn't answer in time: more tries, without keeping the menu waiting.
+                    if failed, reconnecting == nil { reconnect(after: Array(Self.reconnectAfter.dropFirst())) }
                     guard let found else { continue }
                     let before = Set(self.devices.filter(\.here).map(\.id))
                     take(android: found)
@@ -272,10 +291,48 @@ final class Store: ObservableObject {
         refreshed = Date()
     }
 
-    /// The Android devices again, once one that was away has been connected to on the Wi-Fi; nil when none was.
-    private func reconnected() async -> [Device]? {
+    /// The Android devices again, once one that was away has been connected to on the Wi-Fi (nil when none was); and
+    /// whether one that's announcing itself didn't connect.
+    private func reconnected() async -> (devices: [Device]?, failed: Bool) {
+        if let connecting { return await connecting.value }
         let android = devices.filter(\.android)
-        return await AndroidCtl.connect(android) ? await AndroidCtl.list(saved: android) : nil
+        let task = Task { () -> (devices: [Device]?, failed: Bool) in
+            let (connected, failed) = await AndroidCtl.connect(android)
+            return (connected ? await AndroidCtl.list(saved: android) : nil, failed)
+        }
+        connecting = task
+        defer { connecting = nil }
+        return await task.value
+    }
+
+    /// Looks for the Android devices after each of these waits (seconds), connecting to those that are away. Every
+    /// time, even once they're all here: adb can take a while to notice that a connection died while the Mac slept.
+    private func reconnect(after waits: [Double]) {
+        reconnects += 1
+        let mine = reconnects
+        reconnecting = Task {
+            for wait in waits {
+                if wait > 0 { await services.pause(wait) }
+                guard mine == reconnects else { return }
+                await lookForAndroid()
+            }
+            if mine == reconnects { reconnecting = nil }
+        }
+    }
+
+    /// One look, asking adb only. A refresh does all this itself, so it's left to one that's going.
+    private func lookForAndroid() async {
+        let saved = devices.filter(\.android)
+        guard !saved.isEmpty, !refreshing, !demo else { return }
+        let found = await AndroidCtl.list(saved: saved)
+        guard !refreshing else { return }
+        take(android: found)
+        guard let back = await reconnected().devices, !refreshing else { return }
+        let before = Set(devices.filter(\.here).map(\.id))
+        take(android: back)
+        for device in back where device.here && !before.contains(device.id) {
+            if let value = await device.isLocked() { locked[device.id] = value }
+        }
     }
 
     private func take(android found: [Device]) { take(devices.filter { !$0.android } + found) }
@@ -296,7 +353,7 @@ final class Store: ObservableObject {
         case locked(String, Bool?)
         case clipboard(String, Clip?)
         case wifi(Set<String>)
-        case android([Device]?)
+        case android([Device]?, failed: Bool)
     }
 
     /// A listing: the devices now, and when each one that's here was seen.

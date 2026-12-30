@@ -225,17 +225,21 @@ enum AndroidCtl {
                     + " || settings put global adb_wifi_enabled 1", serial: serial, timeout: 15).0 == 0
     }
 
-    /// Connects to the devices that are away but announcing themselves on the Wi-Fi; whether any connected. adb does
+    /// Connects to the devices that are away but announcing themselves on the Wi-Fi: whether any connected, and whether
+    /// any didn't (a phone that's slow to answer, or a busy Mac), so is worth another try. adb does
     /// this by itself only for a phone paired with `adb pair`: one that allowed this Mac on a cable takes the same key
     /// on the Wi-Fi, but has to be asked.
-    static func connect(_ devices: [Device]) async -> Bool {
+    static func connect(_ devices: [Device]) async -> (connected: Bool, failed: Bool) {
         let away = devices.filter { $0.android && !$0.here && $0.trusted }
-        guard !away.isEmpty else { return false }
+        guard !away.isEmpty else { return (false, false) }
         let found = await browser().filter { a in away.contains { a.name.hasPrefix("adb-\($0.id.dropFirst(id("").count))-") } }
-        guard !found.isEmpty, await startOwnServer() else { return false }
-        var connected = false
-        for announcement in found where await connect(announcement.address) { connected = true }
-        return connected
+        guard !found.isEmpty else { return (false, false) }
+        guard await startOwnServer() else { return (false, true) }
+        var (connected, failed) = (false, false)
+        for announcement in found {
+            if await connect(announcement.address) { connected = true } else { failed = true }
+        }
+        return (connected, failed)
     }
 
     /// `adb connect` exits 0 even when it fails, so it goes by what it says. "already": adb still has a connection from

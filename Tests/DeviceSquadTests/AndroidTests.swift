@@ -213,6 +213,62 @@ final class AndroidTests: XCTestCase {
         FakeAdb(devices: "") { $0.contains("connect") ? (0, Data("failed to connect to moto.local:37123".utf8)) : nil }.install()
         await store.refresh(force: true)
         XCTAssertEqual(store.devices.first(where: \.android)?.here, false)
+        await store.reconnecting?.value  // it gives up after a few more tries
+        XCTAssertNil(store.reconnecting)
+        XCTAssertEqual(store.devices.first(where: \.android)?.here, false)
+    }
+
+    /// The moto off its cable, announcing itself, and answering `adb connect` from the given try on.
+    private func slowMoto(connectsOnTry: Int) -> FakeAdb {
+        AndroidCtl.browser = { [.init(name: "adb-ZT42-Ab3dEf", address: "moto.local:37123")] }
+        let lock = NSLock()
+        var tries = 0
+        let adb = FakeAdb(devices: "", about: ["moto.local:37123": Self.about], locked: true) { args in
+            lock.withLock {
+                if args.contains("connect") {
+                    tries += 1
+                    return tries < connectsOnTry ? (SIGTERM, Data()) : (0, Data("connected to moto.local:37123".utf8))
+                }
+                return args.starts(with: ["-P", "5039", "devices"]) && tries >= connectsOnTry
+                    ? (0, Data("moto.local:37123 device model:moto\n".utf8)) : nil
+            }
+        }
+        adb.install()
+        return adb
+    }
+
+    private func connects(_ adb: FakeAdb) -> Int { adb.calls.filter { $0.contains(" connect ") }.count }
+
+    /// It's there, but too slow for the menu's own try: it's tried again without the menu asking.
+    func testTriesAgainWhenSlowToAnswer() async throws {
+        let (store, moto, _) = try await listed()
+        let adb = slowMoto(connectsOnTry: 3)
+        await store.refresh(force: true)
+        await store.reconnecting?.value
+        XCTAssertEqual(store.devices.first(where: \.android)?.here, true)
+        XCTAssertEqual(store.locked[moto.id], true)
+        XCTAssertEqual(connects(adb), 3)  // and not again once it's here
+        XCTAssertEqual(store.devices.count, 4)
+    }
+
+    /// At launch, from the devices saved last time, without the menu being opened; and again when the Mac wakes.
+    func testReconnectsAtLaunchAndOnWaking() async throws {
+        _ = try await listed()
+        let launch = slowMoto(connectsOnTry: 2)
+        let store = makeStore()
+        let wakes = NotificationCenter()
+        store.startPolling(wakes: wakes)
+        await store.reconnecting?.value
+        XCTAssertEqual(store.devices.first(where: \.android)?.udid, "moto.local:37123")
+        XCTAssertEqual(store.devices.first(where: \.android)?.here, true)
+        XCTAssertEqual(connects(launch), 2)
+
+        let woken = slowMoto(connectsOnTry: 1)
+        wakes.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertNotNil(store.reconnecting)
+        await store.reconnecting?.value
+        XCTAssertEqual(store.devices.first(where: \.android)?.here, true)
+        XCTAssertEqual(connects(woken), 1)
     }
 
     /// Wireless debugging is turned on once on each network while it's plugged in, and never over the Wi-Fi.
