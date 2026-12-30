@@ -134,7 +134,8 @@ What's different from an iPhone:
   menu says so; newer ones can go on for 3 hours.
 - **Long Shot** needs no mirror or Accessibility permission, and leaves your pointer alone. It starts from where the page
   is, so scroll it to the top first.
-- **Copy** and **Paste** are greyed out: Android keeps its clipboard from other tools. **Mirror** shares it, for text.
+- There's no **Copy** or **Paste**: Android keeps its clipboard from other tools. **Mirror** shares it, for text: what you
+  copy on the phone goes to your Mac, and ⌘V in the mirror pastes from your Mac.
 - **Open URL** on a locked phone opens the link behind the lock screen: unlock it to see it.
 - `adb` only knows the phones connected now, so DeviceSquad remembers the others itself. Hide one you no longer have.
   Emulators aren't listed.

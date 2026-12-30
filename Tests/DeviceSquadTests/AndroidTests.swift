@@ -144,7 +144,9 @@ final class AndroidTests: XCTestCase {
         XCTAssertNil(store.deviceClipboards[moto.id])
         let row = DeviceRowState(store: store, device: moto)
         for control in [row.screenshot, row.longShot, row.record, row.mirror] { XCTAssertTrue(control.enabled) }
+        XCTAssertFalse(row.showsClipboard)
         for direction in [DeviceCtl.Clipboard.fromDevice, .toDevice] { XCTAssertFalse(row.clipboard(direction).enabled) }
+        XCTAssertTrue(row.mirror.help.contains("clipboard"), row.mirror.help)
         XCTAssertEqual(row.caption, "Motorola moto g - 2025")
     }
 
