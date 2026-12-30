@@ -284,23 +284,21 @@ struct DeviceRowState {
     var mirror: Control {
         if !device.mirrors { return cantMirror }
         if device.android {
-            return Control(enabled: here, help: here ? "Show \(title)'s screen live in scrcpy: click, drag and type on it to use it" : away)
+            return Control(enabled: here, help: here ? "Show \(title)'s screen live in scrcpy: click, drag and type on it to use it. Text you copy on \(title) goes to this Mac's clipboard, and ⌘V in the mirror pastes from it" : away)
         }
         return Control(enabled: here,
                 help: here ? "Show \(title)'s screen live in Xcode's Device Hub, locked or not: click and drag on it to use it"
                            : away)
     }
 
-    /// Whether the row has Copy and Paste: a watch has no clipboard, so it has neither.
-    var showsClipboard: Bool { !device.watch }
+    /// Whether the row has Copy and Paste: a watch has no clipboard and Android keeps its own from other tools (Mirror
+    /// shares it, for text), so they have neither.
+    var showsClipboard: Bool { !device.watch && !device.android }
 
     /// Copy also needs something on the device's clipboard (unknown blocks nothing); Paste, something on this Mac's
     /// clipboard a device can take.
     func clipboard(_ direction: DeviceCtl.Clipboard) -> Control {
-        if device.watch { return Control(enabled: false, help: "") }  // not shown
-        if device.android {
-            return Control(enabled: false, help: here ? "Android keeps its clipboard from other tools. Mirror shares it, for text: what you copy on \(title) goes to this Mac, and ⌘V in the mirror pastes from this Mac" : away)
-        }
+        if !showsClipboard { return Control(enabled: false, help: "") }  // not shown
         let busy = store.clipping.contains(device.id)
         if direction == .fromDevice {
             let clip = store.deviceClipboards[device.id]
@@ -386,7 +384,7 @@ private struct DeviceRow: View {
                 }
                 .disabled(!row.mirror.enabled)
                 .help(row.mirror.help)
-                // A watch has no clipboard: no Copy or Paste, but their space stays so the columns line up.
+                // A watch or an Android phone has no Copy or Paste, but their space stays so the columns line up.
                 let clipboard = Group {
                     ClipboardButton(device: device, direction: .fromDevice)
                     ClipboardButton(device: device, direction: .toDevice)
