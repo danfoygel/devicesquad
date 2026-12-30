@@ -63,6 +63,7 @@ final class AndroidTests: XCTestCase {
         DeviceCtl.runner = DeviceCtl.devicectl
         AndroidCtl.runner = AndroidCtl.adb
         AndroidCtl.browser = AndroidCtl.browse
+        AndroidCtl.resolver = AndroidCtl.resolve
         WiFi.browser = WiFi.browse
         defaults.removePersistentDomain(forName: suite)
         pasteboard.releaseGlobally()
@@ -196,7 +197,7 @@ final class AndroidTests: XCTestCase {
         adb.install()
         await store.refresh(force: true)
         let now = try XCTUnwrap(store.devices.first(where: \.android))
-        XCTAssertEqual([now.id, now.udid], [moto.id, "moto.local:37123"])
+        XCTAssertEqual([now.id, now.udid], [moto.id, "own:moto.local:37123"])
         XCTAssertTrue(now.here && !now.cable)
         XCTAssertEqual(store.locked[moto.id], true)
         XCTAssertFalse(store.checkingLocks)
@@ -251,6 +252,61 @@ final class AndroidTests: XCTestCase {
         XCTAssertEqual(store.devices.count, 4)
     }
 
+    /// By its IPv4 address, not its name: adb would wait for the IPv6 ones first. The shared server may have the same
+    /// address, so what goes to which server doesn't depend on it.
+    func testConnectsByIPv4() async throws {
+        let (store, moto, _) = try await listed()
+        AndroidCtl.browser = { [.init(name: "adb-ZT42-Ab3dEf", address: "moto.local:37123")] }
+        AndroidCtl.resolver = { $0 == "moto.local" ? "192.168.1.20" : nil }
+        let lock = NSLock()
+        var connected = false
+        let adb = FakeAdb(devices: "", about: ["192.168.1.20:37123": Self.about]) { args in
+            lock.withLock {
+                if args.contains("connect") { connected = true; return (0, Data("connected to 192.168.1.20:37123".utf8)) }
+                return connected && args.starts(with: ["-P", "5039", "devices"])
+                    ? (0, Data("192.168.1.20:37123 device model:moto\n".utf8)) : nil
+            }
+        }
+        adb.install()
+        await store.refresh(force: true)
+        let now = try XCTUnwrap(store.devices.first(where: \.android))
+        XCTAssertEqual([now.id, now.udid], [moto.id, "own:192.168.1.20:37123"])
+        XCTAssertTrue(now.here)
+        XCTAssertEqual(adb.calls.filter { $0.contains(" connect ") }, ["-P 5039 connect 192.168.1.20:37123"])
+        XCTAssertEqual(AndroidCtl.target(now.udid), ["-P", "5039", "-s", "192.168.1.20:37123"])
+        XCTAssertEqual(AndroidCtl.target("192.168.1.20:37123"), ["-s", "192.168.1.20:37123"])
+    }
+
+    func testResolve() async {
+        let address = await AndroidCtl.resolve("localhost")
+        XCTAssertEqual(address, "127.0.0.1")
+    }
+
+    /// macOS keeps a server off the network once the app that started it has quit: a new one gets through.
+    /// One that's connected to another phone is left alone.
+    func testRestartsItsServerWhenMacOSBlocksIt() async throws {
+        let (_, moto, _) = try await listed()
+        AndroidCtl.browser = { [.init(name: "adb-ZT42-Ab3dEf", address: "moto.local:37123")] }
+        for busy in [false, true] {
+            let lock = NSLock()
+            var restarted = false
+            let adb = FakeAdb(devices: "") { args in
+                lock.withLock {
+                    if args.last == "kill-server" { restarted = true }
+                    if args.contains("connect") {
+                        return (0, Data((restarted ? "connected to moto.local:37123"
+                                         : "failed to connect to 'moto.local:37123': No route to host").utf8))
+                    }
+                    return busy && args.contains("devices") ? (0, Data("other.local:1 device model:other\n".utf8)) : nil
+                }
+            }
+            adb.install()
+            let (connected, failed) = await AndroidCtl.connect([moto.gone])
+            XCTAssertEqual([connected, failed], [!busy, busy])
+            XCTAssertEqual(adb.calls.filter { $0.contains("kill-server") }, busy ? [] : ["-P 5039 kill-server"])
+        }
+    }
+
     /// At launch, from the devices saved last time, without the menu being opened; and again when the Mac wakes.
     func testReconnectsAtLaunchAndOnWaking() async throws {
         _ = try await listed()
@@ -259,7 +315,7 @@ final class AndroidTests: XCTestCase {
         let wakes = NotificationCenter()
         store.startPolling(wakes: wakes)
         await store.reconnecting?.value
-        XCTAssertEqual(store.devices.first(where: \.android)?.udid, "moto.local:37123")
+        XCTAssertEqual(store.devices.first(where: \.android)?.udid, "own:moto.local:37123")
         XCTAssertEqual(store.devices.first(where: \.android)?.here, true)
         XCTAssertEqual(connects(launch), 2)
 

@@ -88,6 +88,7 @@ final class FakeDeviceCtl: @unchecked Sendable {
     func install() {
         AndroidCtl.runner = { _, _ in AndroidCtl.missing }
         AndroidCtl.browser = { [] }
+        AndroidCtl.resolver = { _ in nil }
         DeviceCtl.runner = { args, _ in await self.run(args) }
         WiFi.browser = { self.lock.withLock { self.wifi } }
     }

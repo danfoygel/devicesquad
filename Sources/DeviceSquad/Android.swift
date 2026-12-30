@@ -60,15 +60,28 @@ enum AndroidCtl {
     /// whoever is using it.
     static let ownPort = "5039"
 
-    /// Whether DeviceSquad's own server has this device: it connects by the Bonjour name (`browse`).
-    static func own(_ serial: String) -> Bool { serial.contains(".local:") }
+    /// Marks the serial of a device that DeviceSquad's own server has: the shared one may have the same address.
+    private static let ownMark = "own:"
+    static func own(_ serial: String) -> Bool { serial.hasPrefix(ownMark) }
+
+    /// A device's serial as adb knows it, without that mark.
+    static func plain(_ serial: String) -> String { own(serial) ? String(serial.dropFirst(ownMark.count)) : serial }
 
     /// What starts an adb command for a device: which server has it, and which device.
-    static func target(_ serial: String) -> [String] { (own(serial) ? ["-P", ownPort] : []) + ["-s", serial] }
+    static func target(_ serial: String) -> [String] { (own(serial) ? ["-P", ownPort] : []) + ["-s", plain(serial)] }
 
     /// Starts DeviceSquad's own server, unless it's running. It leaves USB alone too: two servers can't share a phone.
     private static func startOwnServer() async -> Bool {
         await run(["-P", ownPort, "--one-device", "none", "start-server"], timeout: 15).0 == 0
+    }
+
+    /// Starts DeviceSquad's own server afresh, unless it's connected to a phone; whether it did. A server outlives the
+    /// app that started it, and macOS stops letting it onto the local network once that app has quit.
+    private static func restartOwnServer() async -> Bool {
+        let (code, out) = await run(["-P", ownPort, "devices", "-l"], timeout: 15)
+        guard code == 0, !parseDevices(out).contains(where: { $0.state == "device" }) else { return false }
+        _ = await run(["-P", ownPort, "kill-server"], timeout: 10)
+        return await startOwnServer()
     }
 
     /// The answer when there's no adb on this Mac.
@@ -109,9 +122,11 @@ enum AndroidCtl {
     /// are away. Without adb, or when it doesn't answer, just those. Emulators aren't listed, as Simulators aren't.
     static func list(saved: [Device]) async -> [Device] {
         let (code, out) = await run(["devices", "-l"], timeout: 15)
-        var lines = code == 0 ? parseDevices(out).filter { !$0.serial.hasPrefix("emulator-") && !own($0.serial) } : []
+        var lines = code == 0 ? parseDevices(out).filter { !$0.serial.hasPrefix("emulator-") } : []
         if code == 0, !saved.isEmpty, await startOwnServer() {
-            lines += parseDevices(await run(["-P", ownPort, "devices", "-l"], timeout: 15).1).filter { own($0.serial) }
+            lines += parseDevices(await run(["-P", ownPort, "devices", "-l"], timeout: 15).1).map {
+                Line(serial: ownMark + $0.serial, state: $0.state, cable: $0.cable, model: $0.model)
+            }
         }
         let found = await withTaskGroup(of: Device?.self) { group in
             for line in lines { group.addTask { await describe(line, saved: saved) } }
@@ -209,6 +224,35 @@ enum AndroidCtl {
         }
     }
 
+    /// The IPv4 address of a name on the local network; nil when it has none. The real lookup, unless the tests put a
+    /// fake one here.
+    static var resolver: (String) async -> String? = resolve
+
+    static func resolve(_ host: String) async -> String? {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {  // it waits for the answer
+                var hints = addrinfo()
+                hints.ai_family = AF_INET
+                hints.ai_socktype = SOCK_STREAM
+                var found: UnsafeMutablePointer<addrinfo>?
+                guard getaddrinfo(host, nil, &hints, &found) == 0, let first = found else { return done.resume(returning: nil) }
+                defer { freeaddrinfo(first) }
+                var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                let failed = getnameinfo(first.pointee.ai_addr, first.pointee.ai_addrlen, &text, socklen_t(text.count),
+                                         nil, 0, NI_NUMERICHOST) != 0
+                done.resume(returning: failed ? nil : String(cString: text))
+            }
+        }
+    }
+
+    /// Where to connect to an announced address: by IPv4, when it has one. By name adb tries the phone's IPv6 addresses
+    /// first, and on some networks those don't get through: it waits so long for them that it never gets to the one
+    /// that does.
+    private static func reachable(_ address: String) async -> String {
+        guard let colon = address.lastIndex(of: ":"), let ip = await resolver(String(address[..<colon])) else { return address }
+        return ip + address[colon...]
+    }
+
     /// The Wi-Fi network a device is on, by its address there ("192.168.1.20/24"); nil when it's on none.
     static func network(serial: String) async -> String? {
         let (code, out) = await shell("ip -4 -o addr show | grep wlan", serial: serial, timeout: 15)
@@ -237,7 +281,7 @@ enum AndroidCtl {
         guard await startOwnServer() else { return (false, true) }
         var (connected, failed) = (false, false)
         for announcement in found {
-            if await connect(announcement.address) { connected = true } else { failed = true }
+            if await connect(reachable(announcement.address)) { connected = true } else { failed = true }
         }
         return (connected, failed)
     }
@@ -248,6 +292,10 @@ enum AndroidCtl {
         var (_, out) = await run(["-P", ownPort, "connect", address], timeout: 10)
         if out.contains("already connected") {
             _ = await run(["-P", ownPort, "disconnect", address], timeout: 10)
+            (_, out) = await run(["-P", ownPort, "connect", address], timeout: 10)
+        }
+        // The phone is announcing itself, so there is a route: it's macOS keeping the server off the network.
+        if out.contains("No route to host"), await restartOwnServer() {
             (_, out) = await run(["-P", ownPort, "connect", address], timeout: 10)
         }
         return out.hasPrefix("connected to")
@@ -426,7 +474,7 @@ enum AndroidMirror {
         let started = Date()
         do {
             // No audio: with it, the sound would leave the phone. ADB: the same adb as DeviceSquad's.
-            let running = try Shell.Running(scrcpy, ["-s", device.udid, "--window-title=\(title)", "--no-audio"],
+            let running = try Shell.Running(scrcpy, ["-s", AndroidCtl.plain(device.udid), "--window-title=\(title)", "--no-audio"],
                                             environment: ["ADB": adb].merging(
                                                 AndroidCtl.own(device.udid) ? ["ANDROID_ADB_SERVER_PORT": AndroidCtl.ownPort] : [:]) { a, _ in a })
             open[device.id] = running
