@@ -202,7 +202,7 @@ struct DeviceRowState {
         if !store.listed { return "Looking…" }
         if !device.trusted { return device.android ? "Hasn't allowed this Mac to use USB debugging" : "Doesn't trust this Mac" }
         if onWiFi { return "On this Mac's Wi-Fi, but Xcode can't reach it: plugging it in for a moment brings it back" }
-        return device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi" : device.android ? "Not connected" : "Xcode can't reach it"
+        return device.cable ? "On a cable to this Mac" : device.here ? "On this Mac's Wi-Fi" : device.android ? "Not connected. If it's on this Mac's Wi-Fi, plug it in and open this menu to turn its Wireless debugging back on" : "Xcode can't reach it"
     }
 
     var lock: Lock {

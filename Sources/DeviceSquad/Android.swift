@@ -46,7 +46,29 @@ enum AndroidCtl {
 
     static func adb(_ args: [String], timeout: TimeInterval) async -> (Int32, Data) {
         guard let adb = find("adb") else { return missing }
+        // Its own server leaves alone what the shared one has: no emulators, no phones paired with `adb pair`.
+        if args.last == "start-server" {
+            return await Shell.data("/usr/bin/env", ["ADB_LOCAL_TRANSPORT_MAX_PORT=5000", "ADB_MDNS_AUTO_CONNECT=0", adb] + args,
+                                    timeout: timeout)
+        }
         return await Shell.data(adb, args, timeout: timeout)
+    }
+
+    /// DeviceSquad's own adb server, for the phones it connects to on the Wi-Fi. macOS lets a server onto the local
+    /// network only if the app that started it has permission, and the shared one (port 5037) may have been started by
+    /// any app: then it says "No route to host" for a phone that's right there. Restarting that one would cut off
+    /// whoever is using it.
+    static let ownPort = "5039"
+
+    /// Whether DeviceSquad's own server has this device: it connects by the Bonjour name (`browse`).
+    static func own(_ serial: String) -> Bool { serial.contains(".local:") }
+
+    /// What starts an adb command for a device: which server has it, and which device.
+    static func target(_ serial: String) -> [String] { (own(serial) ? ["-P", ownPort] : []) + ["-s", serial] }
+
+    /// Starts DeviceSquad's own server, unless it's running. It leaves USB alone too: two servers can't share a phone.
+    private static func startOwnServer() async -> Bool {
+        await run(["-P", ownPort, "--one-device", "none", "start-server"], timeout: 15).0 == 0
     }
 
     /// The answer when there's no adb on this Mac.
@@ -59,7 +81,7 @@ enum AndroidCtl {
 
     /// Runs a command line in the device's shell.
     static func shell(_ command: String, serial: String, timeout: TimeInterval) async -> (Int32, String) {
-        await run(["-s", serial, "shell", command], timeout: timeout)
+        await run(target(serial) + ["shell", command], timeout: timeout)
     }
 
     // MARK: The list
@@ -87,7 +109,10 @@ enum AndroidCtl {
     /// are away. Without adb, or when it doesn't answer, just those. Emulators aren't listed, as Simulators aren't.
     static func list(saved: [Device]) async -> [Device] {
         let (code, out) = await run(["devices", "-l"], timeout: 15)
-        let lines = code == 0 ? parseDevices(out).filter { !$0.serial.hasPrefix("emulator-") } : []
+        var lines = code == 0 ? parseDevices(out).filter { !$0.serial.hasPrefix("emulator-") && !own($0.serial) } : []
+        if code == 0, !saved.isEmpty, await startOwnServer() {
+            lines += parseDevices(await run(["-P", ownPort, "devices", "-l"], timeout: 15).1).filter { own($0.serial) }
+        }
         let found = await withTaskGroup(of: Device?.self) { group in
             for line in lines { group.addTask { await describe(line, saved: saved) } }
             return await group.reduce(into: [Device]()) { all, device in if let device { all.append(device) } }
@@ -157,6 +182,73 @@ enum AndroidCtl {
         return (device, values["qemu"] == "1")
     }
 
+    // MARK: On the Wi-Fi
+
+    /// A device announcing Wireless debugging on the Wi-Fi: "adb-ZT42-Ab3dEf" (its serial number is in it), at
+    /// "android.local:37123". The port is a new one each time Wireless debugging is turned on.
+    struct Announcement: Equatable {
+        let name: String
+        let address: String
+    }
+
+    /// The devices announcing themselves. The real browse, unless the tests put a fake one here.
+    static var browser: () async -> [Announcement] = browse
+
+    /// By dns-sd, as for iPhones (WiFi.browse). It runs until it's stopped; the answers come within a second.
+    static func browse() async -> [Announcement] {
+        parseAnnouncements(await Shell.run("/usr/bin/dns-sd", ["-Z", "_adb-tls-connect._tcp", "local."], timeout: 3).1)
+    }
+
+    /// `adb-ZT42-Ab3dEf._adb-tls-connect._tcp SRV 0 0 37123 android.local. ; Replace with …`
+    static func parseAnnouncements(_ text: String) -> [Announcement] {
+        text.split(whereSeparator: \.isNewline).compactMap { line in
+            let words = line.split(separator: ";", maxSplits: 1).first?.split(whereSeparator: \.isWhitespace) ?? []
+            guard words.count >= 6, words[1] == "SRV", let end = words[0].range(of: "._adb-tls-connect.") else { return nil }
+            let host = words[5].hasSuffix(".") ? words[5].dropLast() : words[5]
+            return Announcement(name: String(words[0][..<end.lowerBound]), address: "\(host):\(words[4])")
+        }
+    }
+
+    /// The Wi-Fi network a device is on, by its address there ("192.168.1.20/24"); nil when it's on none.
+    static func network(serial: String) async -> String? {
+        let (code, out) = await shell("ip -4 -o addr show | grep wlan", serial: serial, timeout: 15)
+        let words = out.split(whereSeparator: \.isWhitespace)
+        guard code == 0, let inet = words.firstIndex(of: "inet"), inet + 1 < words.count else { return nil }
+        return String(words[inet + 1])
+    }
+
+    /// Turns on a device's Wireless debugging (Android 11 and later), over its cable; whether it answered. The first
+    /// time on each Wi-Fi network, the phone asks its owner to allow it. It goes off again when the phone restarts or
+    /// changes network.
+    static func turnOnWiFi(serial: String) async -> Bool {
+        await shell("[ $(getprop ro.build.version.sdk) -lt 30 ] || [ \"$(settings get global adb_wifi_enabled)\" = 1 ]"
+                    + " || settings put global adb_wifi_enabled 1", serial: serial, timeout: 15).0 == 0
+    }
+
+    /// Connects to the devices that are away but announcing themselves on the Wi-Fi; whether any connected. adb does
+    /// this by itself only for a phone paired with `adb pair`: one that allowed this Mac on a cable takes the same key
+    /// on the Wi-Fi, but has to be asked.
+    static func connect(_ devices: [Device]) async -> Bool {
+        let away = devices.filter { $0.android && !$0.here && $0.trusted }
+        guard !away.isEmpty else { return false }
+        let found = await browser().filter { a in away.contains { a.name.hasPrefix("adb-\($0.id.dropFirst(id("").count))-") } }
+        guard !found.isEmpty, await startOwnServer() else { return false }
+        var connected = false
+        for announcement in found where await connect(announcement.address) { connected = true }
+        return connected
+    }
+
+    /// `adb connect` exits 0 even when it fails, so it goes by what it says. "already": adb still has a connection from
+    /// before the phone went away, which is dead, or the phone would be listed as here.
+    private static func connect(_ address: String) async -> Bool {
+        var (_, out) = await run(["-P", ownPort, "connect", address], timeout: 10)
+        if out.contains("already connected") {
+            _ = await run(["-P", ownPort, "disconnect", address], timeout: 10)
+            (_, out) = await run(["-P", ownPort, "connect", address], timeout: 10)
+        }
+        return out.hasPrefix("connected to")
+    }
+
     // MARK: What the buttons do
 
     /// Whether it needs its PIN (or pattern, or fingerprint) now; nil when it doesn't say.
@@ -181,7 +273,7 @@ enum AndroidCtl {
     /// A screenshot, saved at path; nil when it worked, else why not. exec-out, not shell: it passes the picture
     /// through untouched. Without screencap's own warnings (a foldable's two displays), which would land in the file.
     static func screenshot(serial: String, to path: String) async -> String? {
-        let (code, data) = await runner(["-s", serial, "exec-out", "{ \(waking); } >/dev/null 2>&1; screencap -p 2>/dev/null"], 60)
+        let (code, data) = await runner(target(serial) + ["exec-out", "{ \(waking); } >/dev/null 2>&1; screencap -p 2>/dev/null"], 60)
         guard data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else {
             return code == 0 ? "it wouldn't take one" : reason(code, String(decoding: data, as: UTF8.self))
         }
@@ -259,7 +351,7 @@ final class AndroidRecorder: MirrorRecording {
             throw Failure(errorDescription: AndroidCtl.reason(127, "adb isn't installed"))
         }
         let limit = Self.limit(help: await AndroidCtl.shell("\(AndroidCtl.waking); screenrecord --help 2>&1", serial: serial, timeout: 15).1)
-        let running = try Shell.Running(adb, ["-s", serial, "shell", "screenrecord --time-limit \(limit) \(file)"])
+        let running = try Shell.Running(adb, AndroidCtl.target(serial) + ["shell", "screenrecord --time-limit \(limit) \(file)"])
         recording = running
         let asked = Date()
         while await AndroidCtl.shell("[ -s \(file) ] && echo yes", serial: serial, timeout: 15).1 != "yes\n" {
@@ -304,7 +396,7 @@ final class AndroidRecorder: MirrorRecording {
             _ = await recording.exit()
             giveUp.cancel()
         }
-        let (code, data) = await AndroidCtl.runner(["-s", serial, "pull", file, url.path], 600)
+        let (code, data) = await AndroidCtl.runner(AndroidCtl.target(serial) + ["pull", file, url.path], 600)
         guard code == 0 else {
             throw Failure(errorDescription: AndroidCtl.reason(code, String(decoding: data, as: UTF8.self))
                 + " (the video may still be on it, at \(file))")
@@ -331,7 +423,8 @@ enum AndroidMirror {
         do {
             // No audio: with it, the sound would leave the phone. ADB: the same adb as DeviceSquad's.
             let running = try Shell.Running(scrcpy, ["-s", device.udid, "--window-title=\(title)", "--no-audio"],
-                                            environment: ["ADB": adb])
+                                            environment: ["ADB": adb].merging(
+                                                AndroidCtl.own(device.udid) ? ["ANDROID_ADB_SERVER_PORT": AndroidCtl.ownPort] : [:]) { a, _ in a })
             open[device.id] = running
             let (code, out) = await running.exit()
             if open[device.id] === running { open[device.id] = nil }

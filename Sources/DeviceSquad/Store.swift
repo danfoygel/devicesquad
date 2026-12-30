@@ -25,6 +25,8 @@ final class Store: ObservableObject {
     @Published private(set) var problem: String?
     /// The devices announcing themselves on this Mac's Wi-Fi, by their names there (WiFi): asked as the menu opens.
     @Published private(set) var wifiHosts: Set<String> = []
+    /// The Android devices whose Wireless debugging was turned on since they were plugged in, and the network it was on.
+    private var wifiTurnedOn: [String: String] = [:]
     /// When this app last saw each device on the network, by id.
     @Published private(set) var lastHere: [String: Date] = [:]
     /// The owner's own names for devices, and the devices they've hidden, by id.
@@ -190,6 +192,8 @@ final class Store: ObservableObject {
                     take(found)
                     let hosts = await WiFi.hosts()
                     if !refreshing { take(wifi: hosts) }
+                    if let android = await reconnected(), !refreshing { take(android: android) }
+                    await turnOnAndroidWiFi()
                 }
             }
         }
@@ -234,6 +238,7 @@ final class Store: ObservableObject {
         if asking == 0 { checkingLocks = false }
         await withTaskGroup(of: Answer.self) { group in
             group.addTask { .wifi(await wifi.value) }
+            group.addTask { .android(await self.reconnected()) }
             for device in here {
                 group.addTask { .locked(device.id, await device.isLocked()) }
                 // A watch has no clipboard, and Android doesn't let adb see one.
@@ -251,10 +256,39 @@ final class Store: ObservableObject {
                     deviceClipboards[id] = clip
                 case .wifi(let hosts):
                     take(wifi: hosts)
+                case .android(let found):
+                    guard let found else { continue }
+                    let before = Set(self.devices.filter(\.here).map(\.id))
+                    take(android: found)
+                    for device in found where device.here && !before.contains(device.id) {
+                        asking += 1
+                        checkingLocks = true
+                        group.addTask { .locked(device.id, await device.isLocked()) }
+                    }
                 }
             }
         }
+        await turnOnAndroidWiFi()
         refreshed = Date()
+    }
+
+    /// The Android devices again, once one that was away has been connected to on the Wi-Fi; nil when none was.
+    private func reconnected() async -> [Device]? {
+        let android = devices.filter(\.android)
+        return await AndroidCtl.connect(android) ? await AndroidCtl.list(saved: android) : nil
+    }
+
+    private func take(android found: [Device]) { take(devices.filter { !$0.android } + found) }
+
+    /// Gets each Android device on a cable ready to be used without it. Once on each network
+    /// while it's plugged in: its owner may say no, or turn it off; and Android turns it off when it changes network.
+    private func turnOnAndroidWiFi() async {
+        let cabled = devices.filter { $0.android && $0.here && $0.cable }
+        wifiTurnedOn = wifiTurnedOn.filter { id, _ in cabled.contains { $0.id == id } }
+        for device in cabled {
+            guard let network = await AndroidCtl.network(serial: device.udid), wifiTurnedOn[device.id] != network else { continue }
+            if await AndroidCtl.turnOnWiFi(serial: device.udid) { wifiTurnedOn[device.id] = network }
+        }
     }
 
     /// What a device answered while refreshing.
@@ -262,6 +296,7 @@ final class Store: ObservableObject {
         case locked(String, Bool?)
         case clipboard(String, Clip?)
         case wifi(Set<String>)
+        case android([Device]?)
     }
 
     /// A listing: the devices now, and when each one that's here was seen.
