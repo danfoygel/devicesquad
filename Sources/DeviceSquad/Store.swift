@@ -41,6 +41,8 @@ final class Store: ObservableObject {
     /// The devices whose mirror is being recorded, by id.
     @Published private(set) var recording: [String: Recording] = [:]
     private var recorders: [String: MirrorRecording] = [:]
+    /// The files that captures under way are going to write, lowercased (a Mac's disk usually ignores case).
+    private var takenPaths: Set<String> = []
     /// The devices a long screenshot is being taken of, by id.
     @Published private(set) var longShots: [String: LongShot] = [:]
     /// Whether a screenshot, long screenshot or recording is under way: the menubar icon's red dot.
@@ -435,7 +437,8 @@ final class Store: ObservableObject {
         guard !shooting.contains(device.id) else { return }
         shooting.insert(device.id)
         defer { shooting.remove(device.id) }
-        let path = Self.capturePath(for: title(device), ext: "png", in: folder ?? Self.captureFolder())
+        let path = takePaths(for: title(device), ext: "png")[0]
+        defer { releasePaths([path]) }
         if let error = await device.screenshot(to: path) {
             outcome = Outcome(error: "\(title(device))'s screenshot: \(error)")
             return
@@ -686,13 +689,22 @@ final class Store: ObservableObject {
         }
         do {
             try await recorder.stop()
-            let saved = URL(fileURLWithPath: Self.capturePath(for: title(device), at: since, ext: "mp4",
-                                                              in: folder ?? Self.captureFolder()))
+        } catch {
+            outcome = Outcome(error: "\(title(device))'s recording didn't save: \(error.localizedDescription)")
+            return
+        }
+        let path = takePaths(for: title(device), at: since, ext: "mp4")[0]
+        defer { releasePaths([path]) }
+        let saved = URL(fileURLWithPath: path)
+        do {
             try FileManager.default.moveItem(at: recorder.url, to: saved)
             outcome = Outcome(path: saved.path, warning: recorder.note)
             if showFiles { _ = services.open(saved) }
         } catch {
-            outcome = Outcome(error: "\(title(device))'s recording didn't save: \(error.localizedDescription)")
+            // The video stays where it was recorded: say where, when there is one.
+            let kept = FileManager.default.fileExists(atPath: recorder.url.path)
+                ? "\nThe video is at \(recorder.url.path)" : ""
+            outcome = Outcome(error: "\(title(device))'s recording didn't save: \(error.localizedDescription)\(kept)")
         }
     }
 
@@ -849,9 +861,9 @@ final class Store: ObservableObject {
         }
         longShots[device.id] = .saving
         // Two pictures: the page in one tall column, and the same cut into screen-sized pages side by side.
-        let date = Date(), place = folder ?? Self.captureFolder()
-        let tallPath = Self.capturePath(for: name, at: date, suffix: "-tall", ext: "png", in: place)
-        let widePath = Self.capturePath(for: name, at: date, suffix: "-wide", ext: "png", in: place)
+        let paths = takePaths(for: name, suffixes: ["-tall", "-wide"], ext: "png")
+        defer { releasePaths(paths) }
+        let (tallPath, widePath) = (paths[0], paths[1])
         let (shots, screen) = (frames, last?.height ?? 0)
         let made = await Task.detached { () -> (plan: Stitch.Plan, wide: Bool)? in
             guard let (tall, plan) = Stitch.tall(shots), Stitch.write(tall, to: tallPath) else { return nil }
@@ -865,7 +877,7 @@ final class Store: ObservableObject {
         if defaults.bool(forKey: "keepLongShotFrames") {
             // A hidden setting, for looking into a long screenshot that came out wrong: every screenshot it took,
             // in order (`defaults write local.devicesquad keepLongShotFrames -bool true`).
-            let kept = Self.capturePath(for: name, at: date, suffix: "-frames", ext: "", in: place).dropLast()
+            let kept = tallPath.dropLast("-tall.png".count) + "-frames"
             try? FileManager.default.copyItem(atPath: scratch.path, toPath: String(kept))
         }
         let saved = [tallPath] + (made.wide ? [widePath] : [])
@@ -927,6 +939,29 @@ final class Store: ObservableObject {
     nonisolated static func capturePath(for name: String, at date: Date = Date(), suffix: String = "", ext: String,
                                         in folder: String) -> String {
         folder + "/" + captureName(for: name, at: date, suffix: suffix, ext: ext)
+    }
+
+    /// Where to save one capture's files (one for each suffix: a long screenshot has two): their usual names, or, when
+    /// any of those is there already or another capture under way is going to write it, all with the same counter, as
+    /// macOS numbers its screenshots ("… 13.04.05 (2).png"). They're this capture's until releasePaths.
+    func takePaths(for name: String, at date: Date = Date(), suffixes: [String] = [""], ext: String) -> [String] {
+        let place = folder ?? Self.captureFolder()
+        var number = 1
+        while true {
+            let counter = number == 1 ? "" : " (\(number))"
+            let paths = suffixes.map {
+                Self.capturePath(for: name, at: date, suffix: counter + $0, ext: ext, in: place)
+            }
+            if paths.allSatisfy({ !takenPaths.contains($0.lowercased()) && !FileManager.default.fileExists(atPath: $0) }) {
+                takenPaths.formUnion(paths.map { $0.lowercased() })
+                return paths
+            }
+            number += 1
+        }
+    }
+
+    func releasePaths(_ paths: [String]) {
+        takenPaths.subtract(paths.map { $0.lowercased() })
     }
 
     /// "Saved QA iPhone 2026-12-01 at 13.04.05.png"; for files saved together, the first's name and what each of the
