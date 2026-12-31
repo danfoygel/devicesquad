@@ -52,7 +52,7 @@ final class SimulatorLongShotTests: XCTestCase {
                 return (1, "not on a simulator", nil)
             }
             let (code, output) = await sim.xcrun("simctl", "io", sim.udid, "screenshot", path)
-            return (code, output, nil)
+            return (code, Simulator.explain(output), nil)
         }
         // What happens as it scrolls: a notification slides in over the page, the ad in the page changes (while it's
         // on the screen, and again), and the page goes back to the top (it reloaded) instead of scrolling.
@@ -311,7 +311,8 @@ final class Simulator: @unchecked Sendable {
     }
 
     /// The simulator named by DEVICESQUAD_SIMULATOR (a name or udid), or the booted iPhone, or the newest iPhone,
-    /// booted, with its status bar still (9:41, full battery).
+    /// booted, with its status bar still (9:41, full battery). It never picks a two-screen iPhone itself: simctl
+    /// won't take a screenshot of one without being told which screen.
     static func prepare() async throws -> Simulator {
         let (code, output) = await xcrun("simctl", "list", "devices", "available", "--json")
         guard code == 0, let json = try JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any],
@@ -320,11 +321,15 @@ final class Simulator: @unchecked Sendable {
         }
         let devices = runtimes.filter { $0.key.contains("iOS") }.sorted { $0.key > $1.key }.flatMap(\.value)
         let wanted = ProcessInfo.processInfo.environment["DEVICESQUAD_SIMULATOR"]
-        let phones = devices.filter { ($0["name"] as? String)?.hasPrefix("iPhone") ?? false }
+        let phones = devices.filter {
+            ($0["name"] as? String)?.hasPrefix("iPhone") ?? false
+                && !(($0["deviceTypeIdentifier"] as? String)?.hasSuffix(".iPhone-Duo") ?? false)
+        }
         guard let device = wanted.map({ w in devices.first { $0["udid"] as? String == w || $0["name"] as? String == w } })
                 ?? phones.first(where: { $0["state"] as? String == "Booted" }) ?? phones.first,
               let udid = device["udid"] as? String, let name = device["name"] as? String else {
-            throw TestFailure("no iPhone simulator\(wanted.map { " named \($0)" } ?? ""): add one in Xcode")
+            throw TestFailure(wanted.map { "no iPhone simulator named \($0): add one in Xcode" }
+                              ?? "no single-screen iPhone simulator: add one in Xcode")
         }
         let wasBooted = device["state"] as? String == "Booted"
         if !wasBooted {
@@ -368,8 +373,15 @@ final class Simulator: @unchecked Sendable {
 
     func screenshot(to path: String) async throws -> Picture {
         let (code, output) = await xcrun("simctl", "io", udid, "screenshot", path)
-        guard code == 0 else { throw TestFailure("simctl couldn't take a screenshot: \(output)") }
+        guard code == 0 else { throw TestFailure("simctl couldn't take a screenshot: \(Self.explain(output))") }
         return try Picture(path: path)
+    }
+
+    /// What simctl said, or what to do about it when it's that the simulator has two screens. One short line: Long
+    /// Shot's error shows only that much.
+    static func explain(_ output: String) -> String {
+        guard output.contains("Cannot choose between"), output.contains("displays") else { return output }
+        return "two-screen simulators aren't supported: set DEVICESQUAD_SIMULATOR to a single-screen iPhone"
     }
 
     /// A real notification banner over the page, from Messages (which may notify without asking: the test app can't

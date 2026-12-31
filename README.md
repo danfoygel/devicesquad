@@ -231,7 +231,7 @@ DEVICESQUAD_SIMULATOR_TESTS=1 swift test --filter SimulatorTests
 ```
 
 It builds a small test app (`Tests/SimulatorApp`, a long page that scrolls when told to), opens it on a booted iPhone
-simulator (or boots one; `DEVICESQUAD_SIMULATOR=<name or udid>` picks it), and runs Long Shot's real capture loop with
+simulator (or boots one; `DEVICESQUAD_SIMULATOR=<name or udid>` picks it; two-screen iPhones aren't supported), and runs Long Shot's real capture loop with
 the simulator standing in for the device: `simctl io screenshot` for devicectl's screenshots, and a Darwin
 notification that scrolls the app for each swipe. The stitched picture has to be the page itself, row for row. Each
 run scrolls by different amounts; it prints its seed, and `DEVICESQUAD_SIMULATOR_SEED=<n>` repeats it. What it made
