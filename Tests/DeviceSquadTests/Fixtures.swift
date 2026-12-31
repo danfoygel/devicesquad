@@ -90,7 +90,7 @@ final class FakeDeviceCtl: @unchecked Sendable {
         AndroidCtl.browser = { [] }
         AndroidCtl.resolver = { _ in nil }
         DeviceCtl.runner = { args, _ in await self.run(args) }
-        WiFi.browser = { self.lock.withLock { self.wifi } }
+        WiFi.browser = { wanted in self.lock.withLock { self.wifi.intersection(wanted) } }
     }
 
     private func run(_ args: [String]) async -> (Int32, String, [String: Any]?) {
