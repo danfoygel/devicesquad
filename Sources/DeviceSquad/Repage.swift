@@ -78,31 +78,27 @@ enum Repage {
     }
 
     /// The pages side by side, each `screen` rows high: page i is rows cuts[i]..<cuts[i + 1] of the picture, filled
-    /// out below with the colour of its last row.
+    /// out below with the colour of its last row. Drawn straight from slices of the picture: it can be hundreds of
+    /// megabytes, so no other copy of its pixels is made.
     static func render(_ image: CGImage, cuts: [Int], screen: Int) -> CGImage? {
-        guard cuts.count >= 2, let pixels = Stitch.rgba(image) else { return nil }
+        guard cuts.count >= 2 else { return nil }
         let width = image.width, pages = cuts.count - 1
         let height = max(screen, zip(cuts, cuts.dropFirst()).map { $1 - $0 }.max() ?? 0)
-        var out = [UInt8](repeating: 255, count: width * pages * height * 4)
-        let outRow = width * pages * 4
+        guard let context = CGContext(data: nil, width: width * pages, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * pages * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .none  // so one pixel, stretched, is that colour all over
         for page in 0..<pages {
-            let (start, end) = (cuts[page], cuts[page + 1])
-            let fill = (end - 1) * width * 4  // the page's last row: its first pixel's colour fills the rest
-            for y in 0..<height {
-                let to = y * outRow + page * width * 4
-                if start + y < end {
-                    let from = (start + y) * width * 4
-                    out.replaceSubrange(to..<(to + width * 4), with: pixels[from..<(from + width * 4)])
-                } else {
-                    for x in 0..<width { for c in 0..<4 { out[to + x * 4 + c] = pixels[fill + c] } }
-                }
-            }
+            let (start, end) = (cuts[page], cuts[page + 1]), rows = end - start
+            guard let part = image.cropping(to: CGRect(x: 0, y: start, width: width, height: rows)) else { return nil }
+            // The context's origin is its bottom left.
+            context.draw(part, in: CGRect(x: page * width, y: height - rows, width: width, height: rows))
+            guard rows < height else { continue }
+            // The page's last row: its first pixel's colour fills the rest.
+            guard let pixel = image.cropping(to: CGRect(x: 0, y: end - 1, width: 1, height: 1)) else { return nil }
+            context.draw(pixel, in: CGRect(x: page * width, y: 0, width: width, height: height - rows))
         }
-        guard let data = CGDataProvider(data: Data(out) as CFData) else { return nil }
-        return CGImage(width: width * pages, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: outRow,
-                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                       provider: data, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        return context.makeImage()
     }
 
     /// The tall picture laid out wide, its pages the height of the device's screen.
