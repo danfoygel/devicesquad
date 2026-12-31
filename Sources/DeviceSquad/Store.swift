@@ -204,13 +204,18 @@ final class Store: ObservableObject {
                 try? await Task.sleep(nanoseconds: Self.pollEvery * 1_000_000_000)
                 if !refreshing, let found = await list().devices {
                     take(found)
-                    let hosts = await WiFi.hosts()
+                    let hosts = await WiFi.hosts(wifiNames)
                     if !refreshing { take(wifi: hosts) }
                     if let android = await reconnected().devices, !refreshing { take(android: android) }
                     await turnOnAndroidWiFi()
                 }
             }
         }
+    }
+
+    /// The names to look for on the Wi-Fi: those of the iPhones, iPads and watches that trust this Mac.
+    private var wifiNames: Set<String> {
+        Set(devices.filter { $0.trusted && !$0.android }.compactMap { $0.wifiHost?.lowercased() })
     }
 
     /// Every device, from devicectl and adb at once; and why devicectl couldn't say, if it couldn't. Then the devices
@@ -238,7 +243,8 @@ final class Store: ObservableObject {
         checkingLocks = true
         listed = false
         defer { refreshing = false; checkingLocks = false }
-        let wifi = Task { await WiFi.hosts() }  // a few seconds, alongside the rest
+        let names = wifiNames  // from the list as saved: the check doesn't wait for the new one
+        let wifi = Task { await WiFi.hosts(names) }  // a few seconds, alongside the rest
         let found = await list()
         problem = found.problem
         guard let devices = found.devices else { return }

@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import DeviceSquad
 
 /// What DeviceSquad asks devicectl, and what it makes of the answers, with a fake devicectl in its place.
@@ -53,10 +54,23 @@ final class DeviceCtlTests: XCTestCase {
 
     /// A phone that has left the Wi-Fi is still in the Bonjour cache for a while: only the hosts still there count.
     func testWiFiHostsStillThere() async {
-        let found = await WiFi.present(["stellas-phone.local", "big-green-phone.local"]) { $0 == "big-green-phone.local" }
+        let both: Set = ["stellas-phone.local", "big-green-phone.local"]
+        let found = await WiFi.present(both, of: both) { $0 == "big-green-phone.local" }
         XCTAssertEqual(found, ["big-green-phone.local"])
-        let none = await WiFi.present([]) { _ in true }
+        let none = await WiFi.present([], of: both) { _ in true }
         XCTAssertEqual(none, [])
+    }
+
+    /// Only the wanted hosts are pinged, however many others are announcing themselves.
+    func testWiFiPingsOnlyWantedHosts() async {
+        let pinged = OSAllocatedUnfairLock(initialState: [String]())
+        let found = await WiFi.present(["stellas-phone.local", "someone-else.local"],
+                                       of: ["stellas-phone.local", "away-phone.local"]) { host in
+            pinged.withLock { $0.append(host) }
+            return true
+        }
+        XCTAssertEqual(found, ["stellas-phone.local"])
+        XCTAssertEqual(pinged.withLock { $0 }, ["stellas-phone.local"])
     }
 
     /// What ping says of a phone: one that answers, or one asleep that this Mac finds but that doesn't answer, is

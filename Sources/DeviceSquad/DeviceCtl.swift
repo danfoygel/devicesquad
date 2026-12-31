@@ -224,25 +224,30 @@ enum DeviceCtl {
 /// (_remotepairing._tcp), which one sometimes does for hours: so one Xcode can't reach that's still announcing is on
 /// the Wi-Fi. Unlocking it didn't bring one back; plugging it in for a moment did, and it stayed on the Wi-Fi after.
 enum WiFi {
-    /// The names on the Wi-Fi of the devices announcing themselves ("stellas-phone.local"), lowercased. The real
-    /// browse, unless the tests put a fake one here.
-    static var browser: () async -> Set<String> = browse
+    /// Which of the wanted names are announcing themselves on the Wi-Fi. The real browse, unless the tests put a fake
+    /// one here.
+    static var browser: (Set<String>) async -> Set<String> = browse
 
-    static func hosts() async -> Set<String> { await browser() }
+    /// The wanted devices that are on the Wi-Fi, by their names there ("stellas-phone.local"), lowercased. Nothing is
+    /// asked of the network when none are wanted.
+    static func hosts(_ wanted: Set<String>) async -> Set<String> {
+        wanted.isEmpty ? [] : await browser(wanted)
+    }
 
     /// Listens for the announcements for a few seconds (they come within a second): `dns-sd -Z` gives each one's
     /// SRV record, which names its host. Only the hosts still on the Wi-Fi count: the answers come from this Mac's
     /// Bonjour cache, which keeps a phone's announcements for a while after it has left.
-    static func browse() async -> Set<String> {
+    static func browse(_ wanted: Set<String>) async -> Set<String> {
         let (_, out) = await Shell.run("/usr/bin/dns-sd", ["-Z", "_apple-mobdev2._tcp", "local."], timeout: 3)
-        return await present(parseHosts(out))
+        return await present(parseHosts(out), of: wanted)
     }
 
-    /// The hosts still on the Wi-Fi, all asked at once.
-    static func present(_ hosts: Set<String>, isHere: @escaping @Sendable (String) async -> Bool = { await isHere($0) })
-        async -> Set<String> {
+    /// The wanted hosts still on the Wi-Fi, all asked at once. The others on the network, someone else's say, are
+    /// never pinged.
+    static func present(_ hosts: Set<String>, of wanted: Set<String>,
+                        isHere: @escaping @Sendable (String) async -> Bool = { await isHere($0) }) async -> Set<String> {
         await withTaskGroup(of: String?.self) { group in
-            for host in hosts { group.addTask { await isHere(host) ? host : nil } }
+            for host in hosts.intersection(wanted) { group.addTask { await isHere(host) ? host : nil } }
             return await group.reduce(into: []) { found, host in if let host { found.insert(host) } }
         }
     }

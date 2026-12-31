@@ -88,6 +88,8 @@ final class MenuTests: XCTestCase {
         FakeDeviceCtl.fixture(locks: [phone.udid: true, pad.udid: false], wifi: ["sams-phone.local", "someone-else.local"])
         let store = makeStore()
         await store.refresh()
+        // The first listing is what says which names to look for on the Wi-Fi.
+        await store.refresh(force: true)
         let sam = row(store, away)
         XCTAssertFalse(sam.here)
         XCTAssertTrue(sam.onWiFi)
