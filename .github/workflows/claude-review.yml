@@ -18,7 +18,7 @@ jobs:
     uses: danfoygel/bugflow/.github/workflows/review.yml@v1
     secrets: inherit
     permissions:
-      contents: write
+      contents: read
       pull-requests: write
       issues: write
       statuses: write
