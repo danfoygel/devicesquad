@@ -260,7 +260,7 @@ For Android devices it comes from `adb` (`Sources/DeviceSquad/Android.swift`):
 | What | How |
 |---|---|
 | The devices | `adb devices -l`, then each one's `getprop` and its `device_name` setting; one row for each `ro.serialno`, on a cable or the Wi-Fi |
-| On the Wi-Fi | on a cable, `settings put global adb_wifi_enabled 1`; off it, `dns-sd -Z _adb-tls-connect._tcp` for where the phone is, then `adb connect`, on an `adb` server of DeviceSquad's own (port 5039): macOS may keep the shared one off the local network, depending on which app started it. Tried at launch and on waking, then again after 5, 15, 30 and 60 seconds; the menu's own try is followed up the same way if a phone that's announcing itself doesn't connect |
+| On the Wi-Fi | on a cable, `settings put global adb_wifi_enabled 1`; off it, `dns-sd -Z _adb-tls-connect._tcp` for where the phone is, then `adb connect` to its IPv4 address (by name adb tries IPv6 first, which can hang), on an `adb` server of DeviceSquad's own (port 5039): macOS may keep the shared one off the local network, depending on which app started it (and once that app has quit, so a server that gets "No route to host" is restarted). Tried at launch and on waking, then again after 5, 15, 30 and 60 seconds; the menu's own try is followed up the same way if a phone that's announcing itself doesn't connect |
 | Locked | `dumpsys trust`: `deviceLocked` for the current user, else `isKeyguardShowing` in `dumpsys window`. Neither is a documented format |
 | Screenshot | `adb exec-out screencap -p`, after waking the screen if it's off |
 | Open URL | `adb shell am start -a android.intent.action.VIEW -d '<url>'` |
