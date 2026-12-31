@@ -152,6 +152,56 @@ final class RecordingTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
+    /// Two captures in the same second under the same name: neither takes the other's file.
+    func testTakenPathsAreNumbered() throws {
+        let store = makeStore()
+        let date = Date()
+        let usual = Store.capturePath(for: "iPhone", at: date, ext: "png", in: folder.path)
+        let second = Store.capturePath(for: "iPhone", at: date, suffix: " (2)", ext: "png", in: folder.path)
+        XCTAssertEqual(store.takePaths(for: "iPhone", at: date, ext: "png"), [usual])
+        XCTAssertEqual(store.takePaths(for: "iPhone", at: date, ext: "png"), [second])
+        XCTAssertNotEqual(store.takePaths(for: "IPHONE", at: date, ext: "png")[0].lowercased(), usual.lowercased())
+        store.releasePaths([usual])
+        XCTAssertEqual(store.takePaths(for: "iPhone", at: date, ext: "png"), [usual])
+    }
+
+    /// A long screenshot's two files keep the same number, even when only one of the usual names is in use.
+    func testTakenPathsStayPaired() throws {
+        let store = makeStore()
+        let date = Date()
+        func path(_ suffix: String) -> String {
+            Store.capturePath(for: "iPhone", at: date, suffix: suffix, ext: "png", in: folder.path)
+        }
+        try Data("old".utf8).write(to: URL(fileURLWithPath: path("-wide")))
+        XCTAssertEqual(store.takePaths(for: "iPhone", at: date, suffixes: ["-tall", "-wide"], ext: "png"),
+                       [path(" (2)-tall"), path(" (2)-wide")])
+    }
+
+    func testRecordingKeepsAnExistingFile() async throws {
+        let store = makeStore()
+        await store.startRecording(phone)
+        guard case .recording(let since)? = store.recording[phone.id] else { return XCTFail("expected a recording") }
+        let old = URL(fileURLWithPath: Store.capturePath(for: "Blue Phone", at: since, ext: "mp4", in: folder.path))
+        try Data("old".utf8).write(to: old)
+        await store.stopRecording(phone)
+        XCTAssertEqual(store.outcome?.path,
+                       Store.capturePath(for: "Blue Phone", at: since, suffix: " (2)", ext: "mp4", in: folder.path))
+        XCTAssertEqual(try Data(contentsOf: old), Data("old".utf8))
+    }
+
+    /// The video can't be moved to where it goes: it's kept, and the error says where.
+    func testRecordingThatCannotBeMovedSaysWhereItIs() async throws {
+        let store = makeStore()
+        await store.startRecording(phone)
+        let recorder = try XCTUnwrap(hub.recorders.first)
+        try FileManager.default.removeItem(at: folder)
+        await store.stopRecording(phone)
+        XCTAssertNil(store.outcome?.path)
+        XCTAssertTrue(store.outcome?.error?.hasPrefix("Blue Phone's recording didn't save: ") == true)
+        XCTAssertTrue(store.outcome?.error?.hasSuffix("\nThe video is at \(recorder.url.path)") == true)
+        XCTAssertEqual(try Data(contentsOf: recorder.url), Data("video".utf8))
+    }
+
     /// The mirror's window closed, say: the recording is saved as if Stop had been clicked.
     func testRecordingStopsByItself() async throws {
         let store = makeStore()
