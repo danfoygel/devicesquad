@@ -25,14 +25,14 @@ struct MirrorWindow: Equatable {
     let title: String?
 
     /// The mirror of a device among Device Hub's windows (`hub`), or nil to look again in a moment: the window titled
-    /// with the device's name; else the frontmost window in `order` (the window server's, front to back) that wasn't
+    /// with the device's name and Device Hub's " – " (so "iPhone" doesn't take "iPhone SE – iOS 27"); else the frontmost window in `order` (the window server's, front to back) that wasn't
     /// there `before`; else, when the mirror was open already, the one the mirror URL brought to the front (after
     /// 1.5 seconds), or the one that was in front all along (after `settle` seconds, so a mirror that's slow to open
     /// isn't mistaken for it).
     static func pick(_ hub: [MirrorWindow], of deviceName: String, order: [CGWindowID], before: [CGWindowID],
                      waited: TimeInterval, settle: TimeInterval) -> CGWindowID? {
         let ids = Set(hub.map(\.id))
-        if let titled = hub.first(where: { ($0.title ?? "").hasPrefix(deviceName + " ") }) { return titled.id }
+        if let titled = hub.first(where: { ($0.title ?? "").hasPrefix(deviceName + " – ") }) { return titled.id }
         if let new = order.first(where: { !before.contains($0) }), ids.contains(new) { return new }
         if let front = order.first, before.contains(front),
            (front != before.first && waited > 1.5) || waited > settle, ids.contains(front) {

@@ -15,10 +15,18 @@ final class MirrorWindowTests: XCTestCase {
         XCTAssertEqual(pick(hub, order: [3, 1], before: []), 2)
     }
 
-    /// "Blue Phone 2" isn't "Blue Phone": the name has to be followed by a space and more.
+    /// "Blue Phone 2" isn't "Blue Phone": the name has to be followed by " – " and more.
     func testTitleMatchesTheWholeName() {
         let hub = [MirrorWindow(id: 1, title: "Blue Phone"), MirrorWindow(id: 2, title: "Blue Phones – iOS 27")]
         XCTAssertNil(pick(hub, order: [1, 2], before: [1, 2]))
+    }
+
+    /// Another device whose name starts with this one's ("Blue Phone 2") has its mirror open: not that window, neither
+    /// before this mirror's window appears nor after.
+    func testNamePrefixOfAnotherDevice() {
+        let other = MirrorWindow(id: 1, title: "Blue Phone 2 – iOS 27")
+        XCTAssertNil(pick([other], order: [1], before: [1]))
+        XCTAssertEqual(pick([other, MirrorWindow(id: 2, title: nil)], order: [2, 1], before: [1]), 2)
     }
 
     /// Untitled (as Device Hub's mirrors can be): the frontmost window that wasn't there before.
