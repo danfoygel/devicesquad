@@ -655,6 +655,7 @@ private struct OutcomeLine: View {
             } else {
                 Text(error ?? "").font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)  // to copy a path, as of a recording that couldn't be moved
                 Spacer(minLength: 0)
             }
         }
