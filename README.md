@@ -126,6 +126,29 @@ few seconds to turn green when you open the menu. DeviceSquad also connects to i
 your Mac wakes, trying for a couple of minutes if the phone is slow to answer. Android turns Wireless debugging off when the phone restarts or changes
 network: plug it in and open the menu again.
 
+#### Keeping Wireless debugging on
+
+Android also turns Wireless debugging off each time the phone moves to another Wi-Fi access point, even on the same
+network, so on a mesh Wi-Fi it can go off when you walk to another room. **Debug Keeper** ([android/](android)) is a small
+app for the phone that turns it back on. Plug the phone in and run:
+
+```bash
+android/install.sh
+```
+
+It needs Java and Android's build tools, and tells you how to get them if they're missing.
+
+- **Allow each access point once.** Android asks the first time on each one, and no app can answer for you: tick
+  **Always allow on this network** and tap **Allow**. If you tap no, Debug Keeper leaves it at least half an hour before
+  trying again, unless you open the app or the phone rejoins the Wi-Fi.
+- **To let it stay off**, turn off the switch in the app, or Developer options. While the switch is on, it also turns
+  Wireless debugging back on when you turn it off yourself in Settings.
+- **It's for a test phone on Wi-Fi you trust.** Only computers the phone has allowed can use it, but it's listening
+  whenever it's on a network you've allowed.
+- It shows a silent notification, which Android requires of an app that keeps running. After a restart it starts once
+  you've unlocked the phone, which can take a minute or two, and turns Wireless debugging off and on once so that your
+  Mac can find the phone.
+
 What's different from an iPhone:
 
 - **Screenshot** and **Record** turn the screen on if it's off. Screens an app protects (a banking app, a film) come out
