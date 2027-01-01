@@ -10,8 +10,13 @@ final class Policy {
     /** How long after Android asked before unlocking the phone is worth another try. */
     static final long ASK_AGAIN_MS = 30 * 60 * 1000;
 
+    /** Going off this soon after a try may be Android saying no late, on a busy phone; twice running, it is. */
+    static final long SOON_MS = 10 * 1000;
+
     private boolean waiting;
+    private boolean on;
     private long triedAt;
+    private int soonDrops;
 
     /** Whether to try now, for a phone that's on the Wi-Fi with Wireless debugging off. */
     boolean shouldTry(Reason reason, long now) {
@@ -24,14 +29,34 @@ final class Policy {
         }
     }
 
-    /** It was turned on, and this is whether it stayed on. */
-    void tried(boolean stayedOn, long now) {
-        waiting = !stayedOn;
+    /**
+     * It was turned on, and this is whether it stayed on. When the Wi-Fi came or went meanwhile, that's what turned it
+     * off, not its owner.
+     */
+    void tried(boolean stayedOn, boolean wifiChanged, long now) {
+        on = stayedOn;
+        waiting = !stayedOn && !wifiChanged;
         triedAt = now;
+    }
+
+    /** It went off by itself. */
+    void dropped(long now) {
+        if (!on) return;
+        on = false;
+        soonDrops = now - triedAt < SOON_MS ? soonDrops + 1 : 0;
+        if (soonDrops < 2) return;
+        soonDrops = 0;
+        waiting = true;
+    }
+
+    /** This app is turning it off, to turn it on again. */
+    void turningOff() {
+        on = false;
     }
 
     /** It's on, whoever turned it on: Android does itself, when its owner taps Allow. */
     void isOn() {
+        on = true;
         waiting = false;
     }
 

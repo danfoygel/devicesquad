@@ -38,6 +38,8 @@ public final class KeeperService extends Service {
     private PowerManager.WakeLock awake;
     private Network wifi;
     private boolean checking;
+    /** Whether the Wi-Fi came or went while checking. */
+    private boolean wifiChanged;
     private Policy.Reason reason;
     private String shown;
 
@@ -51,6 +53,7 @@ public final class KeeperService extends Service {
                 policy.isOn();
                 show();
             } else {
+                policy.dropped(SystemClock.elapsedRealtime());
                 schedule(Policy.Reason.DROPPED);
             }
         }
@@ -59,11 +62,13 @@ public final class KeeperService extends Service {
     private final ConnectivityManager.NetworkCallback network = new ConnectivityManager.NetworkCallback() {
         @Override public void onAvailable(Network network) {
             wifi = network;
+            wifiChanged = true;
             schedule(Policy.Reason.NETWORK);
         }
 
         @Override public void onLost(Network network) {
             if (network.equals(wifi)) wifi = null;
+            wifiChanged = true;
             show();
         }
     };
@@ -121,7 +126,7 @@ public final class KeeperService extends Service {
     }
 
     private void schedule(Policy.Reason why) {
-        if (checking) return;
+        if (checking) return;  // check() tries again if the Wi-Fi changed; nothing else is worth it so soon
         // Of several at once, the one that's reason enough by itself.
         if (!handler.hasCallbacks(attempt) || policy.shouldTry(why, SystemClock.elapsedRealtime())) reason = why;
         awake.acquire(SETTLE_MS + CHECK_MS + 5000);  // it lets go by itself
@@ -137,6 +142,7 @@ public final class KeeperService extends Service {
                 && policy.shouldTry(reason, SystemClock.elapsedRealtime())) {
             Log.i(TAG, "Turning Wireless debugging on: " + reason);
             checking = true;
+            wifiChanged = false;
             Phone.setDebugging(this, true);
             handler.postDelayed(check, CHECK_MS);
             return;
@@ -147,8 +153,14 @@ public final class KeeperService extends Service {
     private void check() {
         checking = false;
         boolean on = Phone.debuggingOn(this);
-        policy.tried(on, SystemClock.elapsedRealtime());
-        Log.i(TAG, on ? "It's on" : "Android turned it off again: it needs allowing on this access point");
+        policy.tried(on, wifiChanged, SystemClock.elapsedRealtime());
+        Log.i(TAG, on ? "It's on" : wifiChanged ? "The Wi-Fi changed meanwhile"
+                : "Android turned it off again: it needs allowing on this access point");
+        if (!on && wifiChanged) {
+            show();
+            schedule(Policy.Reason.NETWORK);
+            return;
+        }
         if (on && renew()) return;
         done();
     }
@@ -158,6 +170,7 @@ public final class KeeperService extends Service {
         if (wifi == null || !Phone.allowed(this) || !Phone.needsRenewing(this)) return false;
         Log.i(TAG, "Turning it off and on again: the first time since the phone restarted");
         Phone.setRenewed(this);
+        policy.turningOff();
         Phone.setDebugging(this, false);
         schedule(Policy.Reason.DROPPED);
         return true;
