@@ -48,6 +48,15 @@ public final class PolicyTest {
 
         policy = new Policy();
         policy.tried(true, false, 1000);
+        policy.dropped(1001);
+        policy.tried(true, false, 5000);
+        policy.isOn();
+        policy.tried(true, false, 9000000);
+        policy.dropped(9000001);
+        check(!policy.waiting(), "one from long ago doesn't count");
+
+        policy = new Policy();
+        policy.tried(true, false, 1000);
         policy.turningOff();
         policy.dropped(1001);
         policy.tried(true, false, 5000);

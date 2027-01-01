@@ -16,7 +16,8 @@ final class Policy {
     private boolean waiting;
     private boolean on;
     private long triedAt;
-    private int soonDrops;
+    /** When it last went off that soon; 0 when the next one would be the first. */
+    private long soonDropAt;
 
     /** Whether to try now, for a phone that's on the Wi-Fi with Wireless debugging off. */
     boolean shouldTry(Reason reason, long now) {
@@ -43,10 +44,13 @@ final class Policy {
     void dropped(long now) {
         if (!on) return;
         on = false;
-        soonDrops = now - triedAt < SOON_MS ? soonDrops + 1 : 0;
-        if (soonDrops < 2) return;
-        soonDrops = 0;
-        waiting = true;
+        boolean soon = now - triedAt < SOON_MS;
+        // Running: with just the one try since, not one from hours ago.
+        if (soon && soonDropAt != 0 && now - soonDropAt < 2 * SOON_MS) {
+            waiting = true;
+            soon = false;
+        }
+        soonDropAt = soon ? now : 0;
     }
 
     /** This app is turning it off, to turn it on again. */
